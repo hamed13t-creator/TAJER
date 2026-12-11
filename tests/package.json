@@ -5,8 +5,8 @@
   "description": "Audit regression tests for TAJER (jsdom + fake-indexeddb). Not shipped with the app.",
   "scripts": {
     "check": "node check.mjs ..",
-    "s0": "node s0.test.mjs ..",
-    "test": "node check.mjs .. && node s0.test.mjs .."
+    "test": "node check.mjs .. && node s0.test.mjs .. && node p1a.test.mjs .. && node p2a.test.mjs .. && node go.test.mjs .. && node p1-faults.test.mjs .. --mode=abort && node p1-faults.test.mjs .. --mode=closed && node p2-fuzz.test.mjs .. --seeds=20 --ops=80",
+    "browser": "node browser.test.mjs .."
   },
   "devDependencies": {
     "acorn": "^8.14.0",

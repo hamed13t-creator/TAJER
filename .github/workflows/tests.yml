@@ -1,0 +1,55 @@
+# P9-001: run every audit regression suite on each push and pull request.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0            # p1-upgrade replays historical builds from git
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: tests/package-lock.json
+      - run: npm ci
+        working-directory: tests
+      - name: Static checks (syntax, ids, handlers, i18n parity, SW precache)
+        run: node tests/check.mjs .
+      - name: S0, P1-A, P2-A, GO suites
+        run: |
+          node tests/s0.test.mjs .
+          node tests/p1a.test.mjs .
+          node tests/p2a.test.mjs .
+          node tests/go.test.mjs .
+      - name: Fault injection (aborted and closed transactions)
+        run: |
+          node tests/p1-faults.test.mjs . --mode=abort
+          node tests/p1-faults.test.mjs . --mode=closed
+      - name: Upgrade from historical builds
+        run: |
+          sh tests/extract-old.sh /tmp/tajer-old
+          node tests/p1-upgrade.test.mjs . /tmp/tajer-old
+      - name: Data-layer misc (atomicity, concurrency, 100k import)
+        run: node --max-old-space-size=4096 tests/p1-misc.test.mjs .
+      - name: Money fuzz against the independent oracle (strict)
+        run: node tests/p2-fuzz.test.mjs . --seeds=20 --ops=80
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm i --no-save playwright && npx playwright install --with-deps chromium
+        working-directory: tests
+      - name: Real Chromium (XSS, tab lock, offline, DB upgrade)
+        run: node tests/browser.test.mjs .
