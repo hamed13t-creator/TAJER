@@ -434,5 +434,16 @@
   "toast_sauvegarde_auto_on": "Automatic backup on",
   "toast_sauvegarde_auto_off": "Automatic backup off",
   "import_resume": "Import this backup?\n\nFile from {date}: {v} sales, {a} purchases, {c} customers, {p} products.\n\nIt REPLACES everything on this device ({vl} sales, {cl} customers, {pl} products).",
-  "import_copie_avant": "A copy of your current data will be downloaded first."
+  "import_copie_avant": "A copy of your current data will be downloaded first.",
+  "historique_stock": "📦 Stock history",
+  "mvt_stock_vente": "Sale",
+  "mvt_stock_achat": "Purchase",
+  "mvt_stock_retour_client": "Customer return",
+  "mvt_stock_retour_fournisseur": "Return to supplier",
+  "mvt_stock_stock_initial": "Opening stock",
+  "mvt_stock_correction": "Manual correction",
+  "stock_actuel": "Current stock:",
+  "mouvements_label": "movements",
+  "stock_ecart_non_explique": "Unexplained difference (changes made before this log):",
+  "aucun_mouvement_stock": "No movements"
 }

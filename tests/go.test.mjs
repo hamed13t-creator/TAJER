@@ -311,6 +311,37 @@ await test('D3-b', 'two lines of one product in one purchase average together; e
   r.close();
 });
 
+/* ---------------- D2 stock history ---------------- */
+await test('D2-a', 'stock history explains the stock: opening, purchase, sale, return, manual correction', async () => {
+  const r = await boot(repo); const { w, d } = r;
+  const P = await newProduit(w, d, { nom: 'Farine', pa: 10, pv: 15, stock: 10 });
+  const F = await newFournisseur(w, d, 'F'); const C = await newClient(w, d, 'C');
+  G(w, "switchView('achats'); switchAchatsTab('nouvel')");
+  await acheter(w, d, F, [{ p: P, q: 5, pu: 10 }], 50);
+  G(w, "switchView('vente')");
+  const v = await vendre(w, d, C, [{ p: P, q: 3, pu: 15 }], 'comptant', 45); await tick(150); G(w, "closeModal('modalRecu')");
+  G(w, `openVenteDetail('${v.id}')`); G(w, "setVdLignesMode && setVdLignesMode('retour')");
+  set(d, 'vdQte_0', 1); await G(w, 'validerRetourVente()'); await tick(30);
+  G(w, `openProduitModal('${P}')`); set(d, 'pStock', 20); await G(w, 'enregistrerProduit()');
+  const h = G(w, `mouvementsStockProduit('${P}')`);
+  const types = h.mouvements.map((m) => m.type).sort().join(',');
+  assert(types === 'achat,correction,retour_client,stock_initial,vente', 'types: ' + types);
+  assert(h.stock === 20 && h.somme === 20 && h.ecart === 0, JSON.stringify({ stock: h.stock, somme: h.somme, ecart: h.ecart }));
+  G(w, `openProduitModal('${P}')`); G(w, 'basculerHistoriqueStock()');
+  assert(d.querySelectorAll('#historiqueStockListe .list-item').length === 5, 'history rows not shown');
+  r.close();
+});
+await test('D2-b', 'a product from an older version shows its unexplained difference; import validates the log', async () => {
+  const br = newBrowser(); await seedDB(br.idb, { produits: [{ id: 'p1', nom: 'Vieux', prixAchat: 1, prixVente: 2, stock: 7 }], parametres: [{ id: 'parametres', versionDonnees: 5 }] });
+  const r = await boot(repo, { browser: br }); const { w } = r;
+  const h = G(w, "mouvementsStockProduit('p1')");
+  assert(h.ecart === 7, 'ecart ' + h.ecart);
+  const ok = G(w, `validerSchemaImport({produits:[{id:'a',nom:'A',ajustements:[{date:'2025-01-01T00:00:00Z',delta:3}]}],clients:[],ventes:[]}).length`);
+  const bad = G(w, `validerSchemaImport({produits:[{id:'a',nom:'A',ajustements:[{date:'x',delta:'<img>'}]}],clients:[],ventes:[]}).length`);
+  assert(ok === 0 && bad > 0, `valid=${ok} invalid=${bad}`);
+  r.close();
+});
+
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[2] !== 'PASS').length;
 console.log(`${results.length - failed}/${results.length} passed`);

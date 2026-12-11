@@ -662,6 +662,10 @@
     <input type="text" id="pUniteAutre" data-i18n-ph="unite_autre_placeholder" placeholder="Précise l'unité" style="display:none; margin-top:8px;">
     <button class="btn amber block" id="btnEnregistrerProduit" style="margin-top:14px;" data-i18n="enregistrer" onclick="enregistrerProduit()">Enregistrer</button>
     <button class="btn red block" id="btnSupprimerProduit" style="margin-top:8px; display:none;" data-i18n="supprimer_produit" onclick="supprimerProduit()">🗑️ Supprimer ce produit</button>
+    <div id="historiqueStockWrap" style="display:none; margin-top:12px;">
+      <button type="button" class="btn outline block" onclick="basculerHistoriqueStock()"><span data-i18n="historique_stock">📦 Historique du stock</span> <span id="historiqueStockToggle">▾</span></button>
+      <div id="historiqueStockListe" style="display:none; margin-top:8px;"></div>
+    </div>
   </div>
 </div>
 
@@ -2268,6 +2272,9 @@ function openProduitModal(id){
     document.getElementById('pSeuilAlerte').value = (p.seuilAlerte!=null) ? p.seuilAlerte : 5;
     setUniteChamp(p.unite);
     document.getElementById('btnSupprimerProduit').style.display='block';
+    document.getElementById('historiqueStockWrap').style.display='block';
+    document.getElementById('historiqueStockListe').style.display='none';
+    document.getElementById('historiqueStockToggle').textContent='▾';
   } else {
     document.getElementById('pNom').value='';
     document.getElementById('pPrixAchat').value='';
@@ -2276,9 +2283,48 @@ function openProduitModal(id){
     document.getElementById('pSeuilAlerte').value= (PARAMETRES.seuilDefaut!=null ? PARAMETRES.seuilDefaut : 5);
     setUniteChamp(null);
     document.getElementById('btnSupprimerProduit').style.display='none';
+    document.getElementById('historiqueStockWrap').style.display='none';
   }
   openModal('modalProduit');
 }
+/* D2 — historique du stock d'un produit, RECONSTITUÉ à partir de ce qui est déjà enregistré :
+   lignes de ventes (−), d'achats (+), retours clients (+) et fournisseurs (−), corrections
+   manuelles (produit.ajustements). Somme = stock attendu ; un écart (corrections faites avec une
+   ancienne version, avant ce journal) est affiché tel quel. Aucun nouveau magasin de données :
+   pas de changement de version de la base, retour arrière possible. */
+function mouvementsStockProduit(pid){
+  const m = [];
+  for(const v of VENTES) for(const l of (v.items||[])) if(l.produitId===pid) m.push({date:v.date, qte:-(l.qte||0), type:'vente', ref:v.numero, docId:v.id});
+  for(const a of ACHATS) for(const l of (a.items||[])) if(l.produitId===pid) m.push({date:a.date, qte:(l.qte||0), type:'achat', ref:a.numero, docId:a.id});
+  const numV = new Map(VENTES.map(v=>[v.id, v.numero])), numA = new Map(ACHATS.map(a=>[a.id, a.numero]));
+  for(const r of RETOURS_VENTE) for(const l of (r.items||[])) if(l.produitId===pid) m.push({date:r.date, qte:(l.qte||0), type:'retour_client', ref:numV.get(r.venteId)||''});
+  for(const r of RETOURS_ACHAT) for(const l of (r.items||[])) if(l.produitId===pid) m.push({date:r.date, qte:-(l.qte||0), type:'retour_fournisseur', ref:numA.get(r.achatId)||''});
+  const p = PRODUITS.find(x=>x.id===pid);
+  for(const a of ((p && Array.isArray(p.ajustements)) ? p.ajustements : [])) m.push({date:a.date, qte:a.delta||0, type: a.motif==='initial' ? 'stock_initial' : 'correction', ref:''});
+  m.sort((x,y)=> (Date.parse(y.date)||0) - (Date.parse(x.date)||0));
+  const somme = arrQte(m.reduce((s,x)=>s+x.qte, 0));
+  return {mouvements:m, somme, stock: p ? (p.stock||0) : 0, ecart: p ? arrQte((p.stock||0) - somme) : 0};
+}
+function basculerHistoriqueStock(){
+  const el = document.getElementById('historiqueStockListe');
+  const ouvert = el.style.display!=='none';
+  el.style.display = ouvert ? 'none' : 'block';
+  document.getElementById('historiqueStockToggle').textContent = ouvert ? '▾' : '▴';
+  if(!ouvert) renderHistoriqueStock(document.getElementById('pId').value);
+}
+function renderHistoriqueStock(pid){
+  const p = PRODUITS.find(x=>x.id===pid); const el = document.getElementById('historiqueStockListe');
+  if(!p || !el) return;
+  const h = mouvementsStockProduit(pid);
+  const lignes = h.mouvements.slice(0, 100).map(x=>`<div class="list-item"><div><div class="name">${esc(t('mvt_stock_'+x.type))} ${x.ref ? '· '+esc(x.ref) : ''}</div><div class="meta">${x.date ? dateFR(x.date) : ''}</div></div>
+      <div class="amount ${x.qte<0?'neg':'pos'}">${x.qte>0?'+':''}${fmtQtyH(x.qte, p.unite)}</div></div>`).join('');
+  const ecart = Math.abs(h.ecart) > 1e-6
+    ? `<div class="meta" style="margin-top:6px;">${esc(t('stock_ecart_non_explique'))} ${x_signe(h.ecart)}${fmtQtyH(h.ecart, p.unite)}</div>` : '';
+  el.innerHTML = `<div class="meta">${esc(t('stock_actuel'))} ${fmtQtyH(h.stock, p.unite)} · ${h.mouvements.length} ${esc(t('mouvements_label'))}</div>${ecart}`
+    + (lignes || '<div class="empty">'+t('aucun_mouvement_stock')+'</div>')
+    + (h.mouvements.length > 100 ? '<div class="meta" style="padding:6px 0;">'+t('integrite_plus')+'</div>' : '');
+}
+const x_signe = n => n > 0 ? '+' : '';
 async function enregistrerProduit(){
   await withLock(document.getElementById('btnEnregistrerProduit'), async ()=>{
     const id = document.getElementById('pId').value;
@@ -2295,8 +2341,16 @@ async function enregistrerProduit(){
     const ok = await ecrireSur(b=>{
       const ex = id && PRODUITS.find(x=>x.id===id);
       if(id && !ex) throw new Error('produit introuvable');
-      if(ex) Object.assign(b.get('produits', ex), champs);
-      else b.ajouter('produits', Object.assign({id:uid()}, champs));
+      // D2 : toute correction MANUELLE du stock est notée (date, avant → après) : avec les ventes,
+      // achats et retours, elle explique le stock affiché (historique du produit).
+      const avant = ex ? (ex.stock||0) : 0;
+      const ajust = Math.abs(stock - avant) > EPS
+        ? {date:nowISO(), delta:arrQte(stock - avant), avant, apres:stock, motif: ex ? 'manuel' : 'initial'} : null;
+      if(ex){
+        const pc = Object.assign(b.get('produits', ex), champs);
+        if(ajust) pc.ajustements = (Array.isArray(ex.ajustements) ? ex.ajustements : []).concat([ajust]);
+      }
+      else b.ajouter('produits', Object.assign({id:uid()}, champs, ajust ? {ajustements:[ajust]} : {}));
     });
     if(!ok) return;
     remplirSelectProduits();
@@ -3961,7 +4015,8 @@ const VALIDATEURS = {
 const LIGNE_VENTE = {produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos', prixAchat:'num?', qteRetournee:'pos?', unite:'txt?'};
 const LIGNE_ACHAT = {produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos', qteRetournee:'pos?', unite:'txt?'};
 const SCHEMAS_IMPORT = {
-  produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?'},
+  produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?',
+    ajustements:{'?':true, date:'date', delta:'num?', avant:'num?', apres:'num?', motif:'txt?'}},
   clients: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
   fournisseurs: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
   ventes: {id:'id', date:'date', clientId:'ref', vendeurId:'ref', items:LIGNE_VENTE, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', payeParAvoir:'pos?', montantCompense:'pos?', numero:'numero', mode:'txt?'},
@@ -3996,6 +4051,7 @@ function validerSchemaImport(data){
   const verifierObjet = (o, schema, chemin) => {
     if(!o || typeof o!=='object' || Array.isArray(o)){ err(chemin, 'import_err_objet'); return; }
     for(const [champ, regle] of Object.entries(schema)){
+      if(champ==='?') continue;
       const v = o[champ], c = chemin+'.'+champ;
       if(regle==='lien'){
         if(v==null) continue;
@@ -4005,6 +4061,7 @@ function validerSchemaImport(data){
         if(v.repartition!=null && (typeof v.repartition!=='object' || Array.isArray(v.repartition)
           || !Object.entries(v.repartition).every(([k, x])=> ID_OK.test(k) && VALIDATEURS.pos(x)))) err(c+'.repartition', 'import_err_type');
       } else if(typeof regle==='object'){
+        if(regle['?'] && v==null) continue;                       // tableau facultatif (ex. ajustements)
         if(!Array.isArray(v)){ err(c, 'import_err_tableau'); continue; }
         v.forEach((ligne, i)=> verifierObjet(ligne, regle, c+'['+i+']'));
       } else if(!VALIDATEURS[regle](v)){
