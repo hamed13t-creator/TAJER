@@ -1,5 +1,5 @@
 /* TAJER SW — bump VERSION on every deploy (any byte change triggers update). */
-const VERSION = 'v22';
+const VERSION = 'v23';
 const PREFIX = 'tajer-';
 const SHELL = PREFIX + 'shell-' + VERSION;   // atomic, immutable per version
 const RUNTIME = PREFIX + 'rt-' + VERSION;    // SWR for anything not precached
