@@ -1179,9 +1179,44 @@ function atomicWrite(storeNames, opsFn){
     // P1-003 : PAS de preventDefault() — une requête en échec doit annuler TOUTE la transaction.
     tx.onerror = (e) => { reject((e && e.target && e.target.error) || tx.error); };
     tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
-    try{ opsFn(stores); }
+    // D1 : chaque objet écrit passe par normaliserMontants (montants au centime exact).
+    const vues = {};
+    storeNames.forEach(name => { const st = stores[name]; vues[name] = {
+      put: o => st.put(normaliserMontants(name, o)), delete: k => st.delete(k), clear: () => st.clear(), get: k => st.get(k)
+    }; });
+    try{ opsFn(vues); }
     catch(err){ try{ tx.abort(); }catch(e2){} reject(err); }
   });
+}
+/* ===================== D1 : ARGENT AU CENTIME EXACT =====================
+   Les flottants laissaient des résidus (0,1 + 0,2 = 0,30000000000000004) : une facture
+   payée en entier restait « Partiel / reste 1e-16 » (P2-001). Règle : tout montant ÉCRIT est
+   arrondi au centime (un nombre à 2 décimales relit exactement le même nombre de centimes),
+   et tout montant CALCULÉ (reste, payé net, retours, caisse) est arrondi avant comparaison.
+   Le format stocké ne change pas : une ancienne version de TAJER relit les mêmes données. */
+function arr(x){
+  const n = Number(x);
+  if(!isFinite(n)) return 0;
+  return (Math.round(Number((n*100).toPrecision(15)))/100) || 0;   // || 0 : pas de -0
+}
+const centimes = x => Math.round(Number((Number(x||0)*100).toPrecision(15)));
+const arrQte = x => { const n = Number(x); return isFinite(n) ? (Math.round(Number((n*1e6).toPrecision(15)))/1e6 || 0) : x; };
+const CHAMPS_MONTANT = {
+  ventes: ['total','montantPaye','montantRembourse','payeParAvoir','montantCompense'],
+  achats: ['total','montantPaye','montantRembourse','payeParAvoir','montantCompense'],
+  clients: ['solde','soldeInitial','caInitial'], fournisseurs: ['solde','soldeInitial','caInitial'],
+  caisse: ['montant'], retoursVente: ['montant','compense'], retoursAchat: ['montant','compense']
+};
+function normaliserMontants(store, o){
+  if(!o || typeof o!=='object') return o;
+  for(const k of CHAMPS_MONTANT[store]||[]) if(typeof o[k]==='number') o[k] = arr(o[k]);
+  if(store==='produits' && typeof o.stock==='number') o.stock = arrQte(o.stock);
+  if(store==='caisse' && o.lien && typeof o.lien==='object'){
+    if(typeof o.lien.initial==='number') o.lien.initial = arr(o.lien.initial);
+    const r = o.lien.repartition;
+    if(r && typeof r==='object') for(const k of Object.keys(r)) if(typeof r[k]==='number') r[k] = arr(r[k]);
+  }
+  return o;
 }
 /* P1-015 : identifiant aléatoire 122 bits (UUID v4) ; repli : 16 octets crypto. */
 function uid(){
@@ -1579,6 +1614,31 @@ async function migrerDonnees(){
   PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, params);
 }
 
+/* D1 — migration unique des montants déjà enregistrés (indicateur centimesV1, pas de
+   changement de versionDonnees : une ancienne version relit les données sans blocage = retour
+   arrière possible). Si au moins un enregistrement change, une copie COMPLÈTE d'avant est
+   d'abord téléchargée ; puis tout est écrit en UNE transaction (tout ou rien). */
+async function normaliserCentimesExistants(){
+  if(PARAMETRES.centimesV1 || !ecritureAutorisee) return 0;
+  const puts = {};
+  for(const [store, arrFn] of Object.entries(ETAT_STORES)){
+    if(store==='parametres' || typeof arrFn!=='function') continue;
+    for(const o of arrFn()){
+      if(!o || typeof o!=='object') continue;
+      const avant = JSON.stringify(o);
+      const copie = normaliserMontants(store, JSON.parse(avant));
+      if(JSON.stringify(copie)!==avant) (puts[store] = puts[store] || []).push(copie);
+    }
+  }
+  const n = Object.values(puts).reduce((s,a)=>s+a.length, 0);
+  if(n) telechargerJSON(donneesExport(), 'tajer-avant-centimes-'+new Date().toISOString().slice(0,10)+'.json');
+  const params = Object.assign({}, PARAMETRES, {id:'parametres', centimesV1:true});
+  puts.parametres = [params];
+  await commit({puts});
+  PARAMETRES = Object.assign({}, PARAMETRES, {centimesV1:true});
+  return n;
+}
+
 /* ===================== INTÉGRITÉ DES DONNÉES =====================
    Lecture seule, O(n). Aucune correction automatique : seule la règle T2
    propose « Aligner », sur action explicite et confirmée. */
@@ -1803,25 +1863,25 @@ function fmtQty(n, unite){
 }
 /* Payé NET = encaissé − remboursé en caisse lors des retours (L15).
    montantPaye reste le montant brut encaissé, jamais diminué. */
-const payeNet = d => (d.montantPaye||0) - (d.montantRembourse||0);
+const payeNet = d => arr((d.montantPaye||0) - (d.montantRembourse||0));
 function statutPaiement(obj, montantRetourne){
-  const total = (obj.total||0) - (montantRetourne||0);
-  const paye = payeNet(obj);
+  const total = centimes((obj.total||0) - (montantRetourne||0));
+  const paye = centimes(payeNet(obj));
   if(total<=0 || paye >= total) return {cls:'ok', label:t('pill_paye')};
   if(paye > 0) return {cls:'warn', label:t('pill_partiel')};
   return {cls:'credit', label:t('pill_impaye')};
 }
 function montantRetourneVente(venteId){
-  return RETOURS_VENTE.filter(r=>r.venteId===venteId).reduce((s,r)=>s+r.montant,0);
+  return arr(RETOURS_VENTE.filter(r=>r.venteId===venteId).reduce((s,r)=>s+r.montant,0));
 }
 function montantRetourneAchat(achatId){
-  return RETOURS_ACHAT.filter(r=>r.achatId===achatId).reduce((s,r)=>s+r.montant,0);
+  return arr(RETOURS_ACHAT.filter(r=>r.achatId===achatId).reduce((s,r)=>s+r.montant,0));
 }
 function soldeRestantVente(v){
-  return Math.max(0, (v.total||0) - montantRetourneVente(v.id) - payeNet(v));
+  return Math.max(0, arr((v.total||0) - montantRetourneVente(v.id) - payeNet(v)));
 }
 function soldeRestantAchat(a){
-  return Math.max(0, (a.total||0) - montantRetourneAchat(a.id) - payeNet(a));
+  return Math.max(0, arr((a.total||0) - montantRetourneAchat(a.id) - payeNet(a)));
 }
 let toastTimer;
 function toast(msg){
@@ -3628,7 +3688,7 @@ function totalFondsRoulementRetire(){
 /* D5 (11/12/2026) : l'ancien fonds (argent déjà dans la caisse au départ) COMPTE dans le solde :
    solde = fonds de départ + Σ entrées − Σ sorties = ce qu'il y a physiquement dans le tiroir. */
 function soldeCaisseActuel(){
-  return CAISSE.reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0);
+  return arr(CAISSE.reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0));
 }
 function verifierAvisFondsCaisse(){
   const el = document.getElementById('avisFondsCaisse');
@@ -3971,7 +4031,7 @@ async function importerDonnees(evt){
   const params = parametresImportes(data.parametres);
   const nouveauxParams = Object.assign({}, data.parametres ? Object.assign({}, PARAMETRES_DEFAUT, params) : PARAMETRES,
     {id:'parametres', versionDonnees: params.versionDonnees || 3});
-  for(const k of ['derniereSauvegarde','avisFondsCaisseVu','derniereSauvegardeAuto','sauvegardeAuto','sauvegardeAutoMode']) if(PARAMETRES[k]!=null) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
+  for(const k of ['derniereSauvegarde','avisFondsCaisseVu','derniereSauvegardeAuto','sauvegardeAuto','sauvegardeAutoMode','centimesV1']) if(PARAMETRES[k]!=null) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
   let ecrit = false;
   await exclusif(async ()=>{
     try{
@@ -4590,6 +4650,7 @@ async function init(){
     return;
   }
   try{ await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
+  try{ await normaliserCentimesExistants(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
   await chargerLangue(PARAMETRES.langue || 'fr');
   document.documentElement.lang = PARAMETRES.langue || 'fr';
   // applyTranslations dessine déjà sélecteurs, bilan, graphique et widgets (P8-001 : pas deux fois).

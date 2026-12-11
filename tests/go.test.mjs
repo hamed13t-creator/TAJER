@@ -235,6 +235,53 @@ await test('P0-008', 'import shows what the file holds and what it replaces befo
   r.close();
 });
 
+/* ---------------- D1 cents ---------------- */
+await test('D1-a', '3 × 0.20 paid 0.60 is "Paid" with nothing left (was "Partial / 1e-16")', async () => {
+  const r = await boot(repo); const { w, d } = r;
+  const P = await newProduit(w, d, { nom: 'Bonbon', pa: 0.1, pv: 0.2, stock: 100 });
+  const C = await newClient(w, d, 'C');
+  const v = await vendre(w, d, C, [{ p: P, q: 1, pu: 0.1 }, { p: P, q: 1, pu: 0.2 }], 'credit'); await tick(150); G(w, "closeModal('modalRecu')");
+  G(w, `openVenteDetail('${v.id}')`); set(d, 'vdMontantPaiement', 0.3); await G(w, 'payerVenteDepuisHistorique()'); await tick(30);
+  const st = G(w, `statutPaiement(VENTES.find(x=>x.id==='${v.id}'), 0).label`);
+  const reste = G(w, `soldeRestantVente(VENTES.find(x=>x.id==='${v.id}'))`);
+  const solde = G(w, `CLIENTS[0].solde`);
+  assert(reste === 0 && solde === 0 && /pay/i.test(st) && !/partiel|partial/i.test(st), `status=${st} reste=${reste} solde=${solde}`);
+  r.close();
+});
+const sale = (id, total, paye) => ({ id, date: iso(1), clientId: 'c1', vendeurId: null, items: [{ produitId: 'p1', nom: 'X', qte: 3, prixVente: 0.1 }], total, montantPaye: paye, mode: 'credit', numero: 'V-1' });
+await test('D1-b', 'one-time fix of stored amounts: backup first, one transaction, runs once', async () => {
+  const br = newBrowser();
+  await seedDB(br.idb, { produits: [{ id: 'p1', nom: 'X', prixAchat: 0.1, prixVente: 0.1, stock: 0.30000000000000004 }],
+    clients: [{ id: 'c1', nom: 'C', solde: 0.30000000000000004 - 0.1, soldeInitial: 0, caInitial: 0 }],
+    ventes: [sale('v1', 0.30000000000000004, 0.1)],
+    caisse: [{ id: 'k1', date: iso(1), type: 'entree', montant: 0.1, motif: 'x', lien: { type: 'vente', id: 'v1' } }],
+    parametres: [{ id: 'parametres', versionDonnees: 5 }] });
+  const r = await boot(repo, { browser: br });
+  const dl = r.w.__downloads.filter((x) => x.name.startsWith('tajer-avant-centimes-'));
+  assert(dl.length === 1, 'no pre-migration backup: ' + r.w.__downloads.map((x) => x.name));
+  const avant = JSON.parse(await dl[0].blob.text());
+  assert(avant.ventes[0].total === 0.30000000000000004, 'backup is not the original data');
+  r.close();
+  const db = await dumpDB(br.idb);
+  assert(db.ventes[0].total === 0.3 && db.clients[0].solde === 0.2 && db.produits[0].stock === 0.3, 'not normalised: ' + JSON.stringify([db.ventes[0].total, db.clients[0].solde, db.produits[0].stock]));
+  assert(db.parametres.find((p) => p.id === 'parametres').centimesV1 === true, 'flag not set');
+  const r2 = await boot(repo, { browser: br });
+  assert(!r2.w.__downloads.some((x) => x.name.startsWith('tajer-avant-centimes-')), 'ran twice');
+  r2.close();
+});
+await test('D1-c', 'clean data: no backup download, flag set; previous build still opens migrated data (rollback)', async () => {
+  const br = newBrowser(); await seedDB(br.idb, grosMagasin(5));
+  const r = await boot(repo, { browser: br });
+  assert(!r.w.__downloads.length, 'downloaded for clean data');
+  r.close();
+  const prev = process.env.TAJER_PREV;
+  if (prev) {
+    const o = await boot(prev, { browser: br });
+    assert(o.booted && o.w.eval('VENTES.length') === 5, 'previous build cannot open the data');
+    o.close();
+  }
+});
+
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[2] !== 'PASS').length;
 console.log(`${results.length - failed}/${results.length} passed`);
