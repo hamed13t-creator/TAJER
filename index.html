@@ -274,6 +274,17 @@
   .mode-secours .meta{ color:var(--text); font-weight:700; }
   .mode-secours.rappel{ border-color:var(--amber); }
   @media (prefers-reduced-motion: reduce){ *,*::before,*::after{ animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
+  /* P7-002 / P7-003 (audit) : cibles tactiles d'au moins 44 px et textes d'au moins 12 px. */
+  .theme-toggle{width:44px; height:44px;}
+  .segmented button{min-height:44px;}
+  .chip-toggle button{min-height:40px; font-size:12.5px;}
+  .btn.sm{min-height:40px;}
+  input,select{min-height:44px;}
+  .pill{font-size:12px;}
+  nav.tabs button{font-size:12px;}
+  .stat .l{font-size:12px;}
+  header .sub{font-size:12px;}
+  label.field{font-size:12px;}
 </style>
 </head>
 <body>
