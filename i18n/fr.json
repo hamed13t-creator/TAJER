@@ -199,7 +199,6 @@
   "confirm_supprimer_produit": "Supprimer définitivement",
   "confirm_supprimer_mouvement": "Supprimer ce mouvement de caisse ? Cette action est irréversible.",
   "confirm_supprimer_vendeur": "Supprimer ce vendeur ?",
-  "confirm_import": "Importer va REMPLACER toutes les données actuelles par celles du fichier. Continuer ?",
   "err_fichier_invalide": "Fichier invalide : ",
   "err_rawbt_fallback": "Web Bluetooth indisponible. Si rien ne s'ouvre, installe l'app RawBT",
   "vente_comptant": "Vente comptant",
@@ -424,5 +423,16 @@
   "test_impression": "🖨️ Imprimer un test",
   "test_impression_ligne": "Test d’impression TAJER",
   "impression_annulee": "Impression annulée",
-  "err_impression_bt": "Impression Bluetooth impossible sur cet appareil. Utilise « Partager »."
+  "err_impression_bt": "Impression Bluetooth impossible sur cet appareil. Utilise « Partager ».",
+  "sauvegarde_auto": "Sauvegarde automatique",
+  "sauvegarde_auto_desc": "Une copie de tes données chaque jour, sans y penser.",
+  "sauvegarde_auto_dossier": "Chaque jour dans le dossier",
+  "sauvegarde_auto_telechargement": "Chaque jour dans Téléchargements",
+  "sauvegarde_auto_derniere": "dernière :",
+  "autoriser_dossier": "📂 Autoriser l’accès au dossier",
+  "err_sauvegarde_auto": "La sauvegarde automatique a échoué. Exporte à la main.",
+  "toast_sauvegarde_auto_on": "Sauvegarde automatique activée",
+  "toast_sauvegarde_auto_off": "Sauvegarde automatique désactivée",
+  "import_resume": "Importer cette sauvegarde ?\n\nFichier du {date} : {v} ventes, {a} achats, {c} clients, {p} produits.\n\nElle REMPLACE tout ce qui est sur cet appareil ({vl} ventes, {cl} clients, {pl} produits).",
+  "import_copie_avant": "Une copie de tes données actuelles sera téléchargée avant."
 }

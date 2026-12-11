@@ -155,6 +155,86 @@ await test('P5-005', 'receipt fits 32 columns, shows the shop header and right-a
   r.close();
 });
 
+/* ---------------- Auto-backup ---------------- */
+const autos = (w) => w.__downloads.filter((x) => /^tajer-auto-\d{4}-\d{2}-\d{2}\.json$/.test(x.name));
+await test('AB-1', 'auto-backup is off by default: nothing is downloaded at start', async () => {
+  const br = newBrowser(); await seedDB(br.idb, grosMagasin(3));
+  const r = await boot(repo, { browser: br }); await tick(2300);
+  assert(autos(r.w).length === 0, 'downloaded without being enabled');
+  r.close();
+});
+await test('AB-2', 'switching it on saves at once, then once per day (not at every start)', async () => {
+  const br = newBrowser(); await seedDB(br.idb, grosMagasin(3));
+  const r = await boot(repo, { browser: br }); const { w } = r;
+  await G(w, 'basculerSauvegardeAuto(true)'); await tick(50);
+  const a = autos(w);
+  assert(a.length === 1, 'no immediate backup: ' + w.__downloads.map((x) => x.name));
+  const data = JSON.parse(await a[0].blob.text());
+  assert(data.ventes.length === 3 && data.clients.length === 2, 'backup content incomplete');
+  assert(G(w, 'PARAMETRES.derniereSauvegardeAuto') && G(w, 'PARAMETRES.derniereSauvegarde'), 'dates not recorded');
+  r.close();
+  const r2 = await boot(repo, { browser: br }); await tick(2300);
+  assert(autos(r2.w).length === 0, 'second backup the same day');
+  await G(r2.w, "sauverParametres({derniereSauvegardeAuto: new Date(Date.now()-864e5*1.5).toISOString()})");
+  r2.close();
+  const r3 = await boot(repo, { browser: br }); await tick(2300);
+  assert(autos(r3.w).length === 1, 'no backup on a new day');
+  await G(r3.w, 'basculerSauvegardeAuto(false)');
+  r3.close();
+  const db = await dumpDB(br.idb);
+  assert(db.parametres.find((p) => p.id === 'parametres').sauvegardeAuto === false, 'switch-off not saved');
+});
+await test('AB-3', 'folder mode writes into the chosen folder and keeps the last 7 files', async () => {
+  const br = newBrowser(); await seedDB(br.idb, grosMagasin(3));
+  const r = await boot(repo, { browser: br }); const { w } = r;
+  const files = new Map();
+  for (let i = 1; i <= 9; i++) files.set(`tajer-auto-2025-01-0${i}.json`, '{}');
+  files.set('autre.json', '{}');
+  w.__dir = { name: 'TAJER', kind: 'directory',
+    async queryPermission() { return 'granted'; }, async requestPermission() { return 'granted'; },
+    async getFileHandle(n) { return { async createWritable() { let buf = ''; return { async write(x) { buf += x; }, async close() { files.set(n, buf); } }; } }; },
+    async *entries() { for (const k of [...files.keys()]) yield [k, { kind: 'file' }]; },
+    async removeEntry(n) { files.delete(n); } };
+  w.showDirectoryPicker = async () => w.__dir;
+  await G(w, 'basculerSauvegardeAuto(true)'); await tick(50);
+  const autosF = [...files.keys()].filter((n) => n.startsWith('tajer-auto-'));
+  assert(autosF.length === 7, 'rotation kept ' + autosF.length + ' ' + autosF.join(',') + ' errs=' + r.errors.join('|').slice(0,300));
+  assert(files.has('autre.json'), 'deleted a file that is not an auto-backup');
+  const today = G(w, 'nomSauvegardeAuto()');
+  assert(files.has(today) && JSON.parse(files.get(today)).ventes.length === 3, 'today file missing or empty');
+  assert(autos(w).length === 0, 'also downloaded in folder mode');
+  r.close();
+});
+
+/* ---------------- P7-001 numbering, P0-008 import summary ---------------- */
+await test('P7-001', 'receipt numbers are sequential per year and never reused after deleting the last one', async () => {
+  const r = await boot(repo); const { w, d } = r;
+  const P = await newProduit(w, d, { nom: 'P', pa: 1, pv: 2, stock: 100 });
+  const C = await newClient(w, d, 'C');
+  const an = new Date().getFullYear();
+  const nums = [];
+  for (let i = 0; i < 3; i++) { const v = await vendre(w, d, C, [{ p: P, q: 1, pu: 2 }], 'comptant', 2); await tick(120); G(w, "closeModal('modalRecu')"); nums.push(v.numero); }
+  assert(JSON.stringify(nums) === JSON.stringify([1, 2, 3].map((k) => `V-${an}-0000${k}`)), 'not sequential: ' + nums);
+  G(w, `openVenteDetail(VENTES[2].id)`); await G(w, 'supprimerVente()'); await tick(30);
+  assert(G(w, 'VENTES.length') === 2, 'delete failed');
+  const v4 = await vendre(w, d, C, [{ p: P, q: 1, pu: 2 }], 'comptant', 2);
+  assert(v4.numero === `V-${an}-00004`, 'number reused after delete: ' + v4.numero);
+  const F = await newFournisseur(w, d, 'F');
+  const a1 = await acheter(w, d, F, [{ p: P, q: 1, pu: 1 }], 1);
+  assert(a1.numero === `A-${an}-00001`, 'purchase number: ' + a1.numero);
+  r.close();
+});
+await test('P0-008', 'import shows what the file holds and what it replaces before asking', async () => {
+  const br = newBrowser(); await seedDB(br.idb, grosMagasin(4));
+  const r = await boot(repo, { browser: br, confirm: () => false }); const { w } = r;
+  const file = { text: async () => JSON.stringify({ exporteLe: '2025-03-01T10:00:00.000Z', produits: [], clients: [{ id: 'x', nom: 'X' }], ventes: [] }) };
+  await G(w, 'importerDonnees')({ target: { files: [file], value: '' } }); await tick(30);
+  const msg = w.__confirms[w.__confirms.length - 1] || '';
+  assert(/0 ventes/.test(msg) && /1 clients/.test(msg) && /4 ventes/.test(msg), 'summary missing: ' + JSON.stringify(msg));
+  assert(G(w, 'VENTES.length') === 4, 'data replaced although refused');
+  r.close();
+});
+
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[2] !== 'PASS').length;
 console.log(`${results.length - failed}/${results.length} passed`);

@@ -575,6 +575,17 @@
       </div>
       <input type="file" id="importFile" accept="application/json" style="display:none;" onchange="importerDonnees(event)">
       <div class="meta" id="etatSauvegarde" style="margin-top:10px;"></div>
+      <div class="row" style="margin-top:12px;">
+        <div>
+          <div class="name" style="font-size:13.5px;" data-i18n="sauvegarde_auto">Sauvegarde automatique</div>
+          <div class="meta" id="sauvegardeAutoInfo"></div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="paramSauvegardeAuto" onchange="basculerSauvegardeAuto(this.checked)">
+          <span class="switch-slider"></span>
+        </label>
+      </div>
+      <button type="button" class="btn outline block" id="btnAutoriserDossier" style="margin-top:10px; display:none;" data-i18n="autoriser_dossier" onclick="autoriserDossierSauvegarde()">📂 Autoriser l'accès au dossier</button>
     </div>
 
     <h2 class="title" style="margin-top:16px;" data-i18n="integrite_titre">Intégrité des données</h2>
@@ -1242,6 +1253,32 @@ async function ecrireSur(construirePlan){
   const b = brouillon();
   try{ construirePlan(b); await commit(b.plan()); return true; }
   catch(e){ console.error(e); toast(t('err_operation_echouee')); return false; }
+}
+/* P7-001 : numéros de bons SÉQUENTIELS par année (V-2026-00001, A-2026-00001), au lieu des
+   8 derniers chiffres de l'horloge (non suivis, et répétés toutes les 27,8 h). Le plus haut numéro
+   déjà donné est gardé (enregistrement « numeros », même transaction que le bon) : supprimer le
+   dernier bon ne fait pas réutiliser son numéro. Les anciens numéros ne sont pas modifiés. */
+const ID_NUMEROS = 'numeros';
+let NUMEROS = {};
+async function chargerNumeros(){
+  try{
+    const r = await new Promise((resolve, reject)=>{
+      const req = txStore('parametres').get(ID_NUMEROS);
+      req.onsuccess = ()=>resolve(req.result); req.onerror = ()=>reject(req.error);
+    });
+    NUMEROS = r ? Object.assign({}, r) : {};
+  }catch(e){ console.error(e); NUMEROS = {}; }
+}
+function prochainNumero(prefixe, docs, dateISO){
+  const d = new Date(dateISO); const an = isNaN(d) ? new Date().getFullYear() : d.getFullYear();
+  const tete = prefixe+'-'+an+'-', cle = prefixe+an;
+  let max = Number(NUMEROS[cle])||0;
+  for(const x of docs){
+    const n = x.numero;
+    if(typeof n==='string' && n.startsWith(tete)){ const k = parseInt(n.slice(tete.length), 10); if(k > max) max = k; }
+  }
+  const enreg = Object.assign({}, NUMEROS, {id:ID_NUMEROS, [cle]: max+1});
+  return {numero: tete+String(max+1).padStart(5,'0'), enreg};
 }
 const DOC = {
   vente:{ store:'ventes', liste:()=>VENTES, retStore:'retoursVente', retours:()=>RETOURS_VENTE, cleRet:'venteId',
@@ -1952,7 +1989,7 @@ function applyTranslations(){
   // Re-render all dynamic views/content with the new language (each isolated: P0-001)
   rendreSansBloquer([remplirSelectProduits, remplirSelectFournisseurs, renderClients, renderFournisseurs,
     renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange,
-    remplirSelectVendeurs, afficherEtatSauvegarde, verifierRappelSauvegarde]);   // P6-001
+    remplirSelectVendeurs, afficherEtatSauvegarde, verifierRappelSauvegarde, ()=>afficherSauvegardeAutoInfo()]);   // P6-001
 }
 /* P1-004 : UNE seule opération d'écriture à la fois dans l'onglet. Le verrou par bouton
    ne suffisait pas : paiement + retour sur la même vente partaient du même état et le
@@ -2436,8 +2473,10 @@ async function validerVente(){
       const vente = {
         id: uid(), date: dateVenteISO, clientId, vendeurId,
         items: panierVente.slice(), total, montantPaye,
-        mode: modePaiementVente, numero: 'V-'+Date.now().toString().slice(-8)
+        mode: modePaiementVente, numero: ''
       };
+      const num = prochainNumero('V', VENTES, dateVenteISO);
+      vente.numero = num.numero;
 
       // Aggregate stock deltas per product first: a cart can hold two lines
       // for the same product added separately, and each must contribute its
@@ -2467,15 +2506,16 @@ async function validerVente(){
         ? {id:uid(), date:dateVenteISO, type:'entree', montant:montantPaye, motif:t('motif_vente')+' '+vente.numero, lien:{type:'vente', id:vente.id}}
         : null;
 
-      await atomicWrite(['ventes','produits','clients','caisse'], (stores)=>{
+      await atomicWrite(['ventes','produits','clients','caisse','parametres'], (stores)=>{
         stores.ventes.put(vente);
+        stores.parametres.put(num.enreg);
         produitsAMaj.forEach(p=> stores.produits.put(p));
         if(clientMaj) stores.clients.put(clientMaj);
         if(mvt) stores.caisse.put(mvt);
       });
 
       // Commit succeeded — now sync in-memory state to match what's persisted.
-      VENTES.push(vente);
+      VENTES.push(vente); NUMEROS = num.enreg;
       produitsAMaj.forEach(pCopy=>{
         const p = PRODUITS.find(x=>x.id===pCopy.id);
         if(p) p.stock = pCopy.stock;
@@ -3405,7 +3445,9 @@ async function validerAchat(){
         return;
       }
 
-      const achat = {id:uid(), date:nowISO(), fournisseurId, items:panierAchat.slice(), total, montantPaye, numero:'A-'+Date.now().toString().slice(-8)};
+      const achat = {id:uid(), date:nowISO(), fournisseurId, items:panierAchat.slice(), total, montantPaye, numero:''};
+      const num = prochainNumero('A', ACHATS, achat.date);
+      achat.numero = num.numero;
 
       // Aggregate deltas per product: a purchase order can hold two lines for
       // the same product at different prices — each must add its own qty
@@ -3432,15 +3474,16 @@ async function validerAchat(){
         ? {id:uid(), date:nowISO(), type:'sortie', montant:montantPaye, motif:t('motif_achat')+' '+achat.numero, lien:{type:'achat', id:achat.id}}
         : null;
 
-      await atomicWrite(['achats','produits','fournisseurs','caisse'], (stores)=>{
+      await atomicWrite(['achats','produits','fournisseurs','caisse','parametres'], (stores)=>{
         stores.achats.put(achat);
+        stores.parametres.put(num.enreg);
         produitsAMaj.forEach(p=> stores.produits.put(p));
         if(fournisseurMaj) stores.fournisseurs.put(fournisseurMaj);
         if(mvt) stores.caisse.put(mvt);
       });
 
       // Commit succeeded — now sync in-memory state to match what's persisted.
-      ACHATS.push(achat);
+      ACHATS.push(achat); NUMEROS = num.enreg;
       produitsAMaj.forEach(pCopy=>{
         const p = PRODUITS.find(x=>x.id===pCopy.id);
         if(p){ p.stock = pCopy.stock; p.prixAchat = pCopy.prixAchat; }
@@ -3681,6 +3724,114 @@ async function exporterDonnees(){
   if(ecritureAutorisee){ try{ await sauverParametres({derniereSauvegarde: nowISO()}); }catch(e){ console.error(e); } }
   verifierRappelSauvegarde(); afficherEtatSauvegarde();
 }
+/* ===== Sauvegarde automatique (activée/désactivée par l'utilisateur) =====
+   Une fois par jour (au premier usage de la journée, s'il y a des données) :
+   - si le navigateur permet de choisir un dossier (File System Access), un fichier
+     tajer-auto-AAAA-MM-JJ.json y est écrit et seuls les 7 derniers sont gardés ;
+   - sinon le fichier est téléchargé (dossier Téléchargements).
+   Le dossier choisi est un réglage de CET appareil (jamais exporté). */
+const SAUVEGARDE_AUTO_GARDER = 7;
+const ID_DOSSIER_SAUVEGARDE = 'dossierSauvegarde';
+let dossierSauvegarde = null;      // FileSystemDirectoryHandle
+let sauvegardeAutoEnCours = false;
+const dossierPossible = () => typeof window.showDirectoryPicker === 'function';
+async function chargerDossierSauvegarde(){
+  try{
+    const r = await new Promise((resolve, reject)=>{
+      const req = txStore('parametres').get(ID_DOSSIER_SAUVEGARDE);
+      req.onsuccess = ()=>resolve(req.result); req.onerror = ()=>reject(req.error);
+    });
+    dossierSauvegarde = r && r.handle || null;
+  }catch(e){ dossierSauvegarde = null; }
+}
+async function enregistrerDossierSauvegarde(handle){
+  dossierSauvegarde = handle;   // au pire valable pour cette session si le navigateur refuse de le garder
+  try{ await commit(handle ? {puts:{parametres:[{id:ID_DOSSIER_SAUVEGARDE, handle}]}} : {dels:{parametres:[ID_DOSSIER_SAUVEGARDE]}}); }
+  catch(e){ console.error(e); }
+}
+async function permissionDossier(demander){
+  if(!dossierSauvegarde) return false;
+  try{
+    const o = {mode:'readwrite'};
+    if((await dossierSauvegarde.queryPermission(o))==='granted') return true;
+    return demander ? (await dossierSauvegarde.requestPermission(o))==='granted' : false;
+  }catch(e){ return false; }
+}
+function nomSauvegardeAuto(){
+  const d = new Date();
+  return 'tajer-auto-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.json';
+}
+function sauvegardeAutoDue(){
+  if(!PARAMETRES.sauvegardeAuto || !ecritureAutorisee || !aDesDonnees()) return false;
+  const d = PARAMETRES.derniereSauvegardeAuto && new Date(PARAMETRES.derniereSauvegardeAuto);
+  if(!d || isNaN(d)) return true;
+  const auj = new Date(); auj.setHours(0,0,0,0);
+  return d < auj;                                   // une fois par jour calendaire
+}
+async function ecrireDansDossier(nom, texte){
+  const f = await dossierSauvegarde.getFileHandle(nom, {create:true});
+  const w = await f.createWritable();
+  await w.write(texte); await w.close();
+  // Rotation : garder les SAUVEGARDE_AUTO_GARDER derniers fichiers automatiques.
+  const noms = [];
+  for await (const [n, h] of dossierSauvegarde.entries()) if(h.kind==='file' && /^tajer-auto-\d{4}-\d{2}-\d{2}\.json$/.test(n)) noms.push(n);
+  noms.sort().reverse();
+  for(const n of noms.slice(SAUVEGARDE_AUTO_GARDER)){ try{ await dossierSauvegarde.removeEntry(n); }catch(e){} }
+}
+async function lancerSauvegardeAuto(force){
+  if(sauvegardeAutoEnCours) return false;
+  if(!force && !sauvegardeAutoDue()) return false;
+  sauvegardeAutoEnCours = true;
+  try{
+    const nom = nomSauvegardeAuto();
+    if(PARAMETRES.sauvegardeAutoMode==='dossier' && dossierSauvegarde){
+      if(!await permissionDossier(false)){ afficherSauvegardeAutoInfo(true); return false; }   // il faudra un geste : bouton « Autoriser »
+      await ecrireDansDossier(nom, JSON.stringify(donneesExport(), null, 2));
+    } else {
+      telechargerJSON(donneesExport(), nom);
+    }
+    const maintenant = nowISO();
+    await sauverParametres({derniereSauvegardeAuto: maintenant, derniereSauvegarde: maintenant});
+    verifierRappelSauvegarde(); afficherEtatSauvegarde(); afficherSauvegardeAutoInfo();
+    return true;
+  }catch(e){
+    console.error(e); toast(t('err_sauvegarde_auto')); return false;
+  }finally{ sauvegardeAutoEnCours = false; }
+}
+async function basculerSauvegardeAuto(actif){
+  let mode = 'telechargement';
+  if(actif && dossierPossible()){
+    try{
+      const h = await window.showDirectoryPicker({id:'tajer-sauvegardes', mode:'readwrite', startIn:'documents'});
+      await enregistrerDossierSauvegarde(h); mode = 'dossier';
+    }catch(e){ if(e && e.name!=='AbortError') console.error(e); }
+  }
+  if(!await essayerParametres({sauvegardeAuto: !!actif, sauvegardeAutoMode: mode})){ afficherSauvegardeAutoInfo(); return; }
+  if(actif){ await lancerSauvegardeAuto(true); toast(t('toast_sauvegarde_auto_on')); }
+  else toast(t('toast_sauvegarde_auto_off'));
+  afficherSauvegardeAutoInfo();
+}
+async function autoriserDossierSauvegarde(){
+  if(await permissionDossier(true)) await lancerSauvegardeAuto(true);
+  afficherSauvegardeAutoInfo();
+}
+function afficherSauvegardeAutoInfo(permissionManquante){
+  const cb = document.getElementById('paramSauvegardeAuto');
+  const info = document.getElementById('sauvegardeAutoInfo');
+  const btn = document.getElementById('btnAutoriserDossier');
+  if(!cb || !info) return;
+  cb.checked = !!PARAMETRES.sauvegardeAuto;
+  let txt = t('sauvegarde_auto_desc');
+  if(PARAMETRES.sauvegardeAuto){
+    txt = PARAMETRES.sauvegardeAutoMode==='dossier' && dossierSauvegarde
+      ? t('sauvegarde_auto_dossier')+' « '+(dossierSauvegarde.name||'')+' »' : t('sauvegarde_auto_telechargement');
+    const d = PARAMETRES.derniereSauvegardeAuto;
+    txt += ' · '+t('sauvegarde_auto_derniere')+' '+(d ? dateFR(d) : t('sauvegarde_jamais'));
+  }
+  info.textContent = txt;
+  if(btn) btn.style.display = (PARAMETRES.sauvegardeAuto && permissionManquante) ? 'block' : 'none';
+}
+
 /* P1-002 : secours quand le chargement a échoué — chaque store lu séparément, ce qui est
    lisible est téléchargé (lecture seule, rien n'est écrit). */
 async function exporterLisible(){
@@ -3778,13 +3929,18 @@ function validerSchemaImport(data){
   else if(p && p.versionDonnees!=null && !(Number.isInteger(p.versionDonnees) && p.versionDonnees <= VERSION_DONNEES)) err('parametres.versionDonnees', 'import_err_version');
   return erreurs;
 }
+function resumeImport(data){
+  const n = k => Array.isArray(data[k]) ? data[k].length : 0;
+  const d = data.exporteLe && !isNaN(new Date(data.exporteLe)) ? dateFR(data.exporteLe) : '?';
+  return t('import_resume')
+    .replace('{date}', d).replace('{v}', n('ventes')).replace('{a}', n('achats')).replace('{c}', n('clients')).replace('{p}', n('produits'))
+    .replace('{vl}', VENTES.length).replace('{cl}', CLIENTS.length).replace('{pl}', PRODUITS.length)
+    + (aDesDonnees() ? '\n\n'+t('import_copie_avant') : '');
+}
 const aDesDonnees = () => [PRODUITS, CLIENTS, FOURNISSEURS, VENTES, ACHATS, CAISSE, RETOURS_VENTE, RETOURS_ACHAT, VENDEURS].some(a=>a.length);
 async function importerDonnees(evt){
   const file = evt.target.files[0];
   if(!file) return;
-  if(!confirm(t('confirm_import'))){
-    evt.target.value=''; return;
-  }
   let data;
   try{ data = JSON.parse(await file.text()); }
   catch(e){ toast(t('err_fichier_invalide')+t('import_err_json')); evt.target.value=''; return; }
@@ -3794,6 +3950,11 @@ async function importerDonnees(evt){
     toast(t('err_fichier_invalide')+erreurs.slice(0,3).join(' · '));
     evt.target.value='';
     return;
+  }
+  // P0-008 : l'utilisateur voit CE QU'IL importe et CE QU'IL remplace avant de confirmer
+  // (ouvrir un .json avec l'app déclenche aussi cet import).
+  if(!confirm(resumeImport(data))){
+    evt.target.value=''; return;
   }
 
   // Filet de sécurité : copie des données actuelles téléchargée AVANT de les remplacer.
@@ -3810,7 +3971,7 @@ async function importerDonnees(evt){
   const params = parametresImportes(data.parametres);
   const nouveauxParams = Object.assign({}, data.parametres ? Object.assign({}, PARAMETRES_DEFAUT, params) : PARAMETRES,
     {id:'parametres', versionDonnees: params.versionDonnees || 3});
-  for(const k of ['derniereSauvegarde','avisFondsCaisseVu']) if(PARAMETRES[k]) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
+  for(const k of ['derniereSauvegarde','avisFondsCaisseVu','derniereSauvegardeAuto','sauvegardeAuto','sauvegardeAutoMode']) if(PARAMETRES[k]!=null) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
   let ecrit = false;
   await exclusif(async ()=>{
     try{
@@ -4417,6 +4578,7 @@ async function init(){
       getAll('produits'), getAll('clients'), getAll('fournisseurs'), getAll('ventes'), getAll('achats'), getAll('caisse'), getAll('retoursVente'), getAll('retoursAchat'), getAll('vendeurs')
     ]);
     await chargerParametres(true);
+    await chargerNumeros();
   }catch(e){
     // P1-002 : chargement incomplet → AUCUNE écriture (ni migration, ni paramètres par défaut
     // par-dessus les vrais). Écran bloquant : recharger, ou exporter ce qui est lisible.
@@ -4438,6 +4600,9 @@ async function init(){
 
   plateformeInit();
   try{ verifierAvisFondsCaisse(); }catch(e){ console.error(e); }
+  try{ await chargerDossierSauvegarde(); afficherSauvegardeAutoInfo(); }catch(e){ console.error(e); }
+  setTimeout(()=>{ lancerSauvegardeAuto().catch(e=>console.error(e)); }, 2000);
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') lancerSauvegardeAuto().catch(e=>console.error(e)); });
   (window.requestIdleCallback || (f=>setTimeout(f, 1500)))(()=>{ try{ majBadgeIntegrite(verifierIntegrite()); }catch(e){ console.error(e); } });
 
   masquerChargement();

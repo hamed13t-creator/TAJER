@@ -199,7 +199,6 @@
   "confirm_supprimer_produit": "Permanently delete",
   "confirm_supprimer_mouvement": "Delete this cash movement? This action is irreversible.",
   "confirm_supprimer_vendeur": "Delete this seller?",
-  "confirm_import": "Importing will REPLACE all current data with the file's data. Continue?",
   "err_fichier_invalide": "Invalid file: ",
   "err_rawbt_fallback": "Web Bluetooth unavailable. If nothing opens, install the RawBT app",
   "vente_comptant": "Cash sale",
@@ -424,5 +423,16 @@
   "test_impression": "🖨️ Print a test",
   "test_impression_ligne": "TAJER print test",
   "impression_annulee": "Printing cancelled",
-  "err_impression_bt": "Bluetooth printing is not available on this device. Use “Share”."
+  "err_impression_bt": "Bluetooth printing is not available on this device. Use “Share”.",
+  "sauvegarde_auto": "Automatic backup",
+  "sauvegarde_auto_desc": "A copy of your data every day, without thinking about it.",
+  "sauvegarde_auto_dossier": "Every day in the folder",
+  "sauvegarde_auto_telechargement": "Every day in Downloads",
+  "sauvegarde_auto_derniere": "last:",
+  "autoriser_dossier": "📂 Allow access to the folder",
+  "err_sauvegarde_auto": "Automatic backup failed. Export by hand.",
+  "toast_sauvegarde_auto_on": "Automatic backup on",
+  "toast_sauvegarde_auto_off": "Automatic backup off",
+  "import_resume": "Import this backup?\n\nFile from {date}: {v} sales, {a} purchases, {c} customers, {p} products.\n\nIt REPLACES everything on this device ({vl} sales, {cl} customers, {pl} products).",
+  "import_copie_avant": "A copy of your current data will be downloaded first."
 }
