@@ -265,6 +265,13 @@
   .sw-update{ position:fixed; z-index:250; left:50%; transform:translateX(-50%); top:calc(10px + env(safe-area-inset-top));
     background:var(--amber); color:#131A24; border:none; border-radius:12px; padding:11px 16px; font:inherit; font-weight:800; font-size:13px;
     box-shadow:0 6px 18px rgba(0,0,0,.3); max-width:calc(100% - 24px); }
+  .onglet-inactif{ position:fixed; inset:0; z-index:400; display:none; align-items:center; justify-content:center; padding:20px; background:var(--navy-dark); }
+  .onglet-inactif.show{ display:flex; }
+  .onglet-inactif .card{ max-width:420px; width:100%; margin:0; }
+  .mode-secours{ position:fixed; z-index:260; left:12px; right:12px; top:calc(10px + env(safe-area-inset-top)); display:none;
+    background:var(--card); border:2px solid var(--red); border-radius:12px; padding:12px; box-shadow:0 6px 18px rgba(0,0,0,.3); }
+  .mode-secours.show{ display:block; }
+  .mode-secours .meta{ color:var(--text); font-weight:700; }
   @media (prefers-reduced-motion: reduce){ *,*::before,*::after{ animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
 </style>
 </head>
@@ -994,6 +1001,23 @@
   </div>
 </div>
 
+<div class="onglet-inactif" id="ongletInactif" role="dialog" aria-modal="true" aria-labelledby="ongletInactifTitre">
+  <div class="card">
+    <div class="name" id="ongletInactifTitre" data-i18n="onglet_inactif_titre">TAJER est ouvert ailleurs</div>
+    <div class="meta" id="ongletInactifTexte" style="margin:8px 0 14px;"></div>
+    <button class="btn amber block" id="btnUtiliserIci" data-i18n="utiliser_ici" onclick="utiliserIci()">Utiliser ici</button>
+  </div>
+</div>
+
+<div class="mode-secours" id="modeSecours" role="alert">
+  <div class="meta" data-i18n="mode_secours_texte">⚠️ Certaines données sont illisibles. Exporte une sauvegarde, puis lance la vérification.</div>
+  <div class="row" style="margin-top:8px; justify-content:flex-start;">
+    <button class="btn amber sm" data-i18n="exporter" onclick="exporterDonnees()">⬇️ Exporter (JSON)</button>
+    <button class="btn outline sm" data-i18n="integrite_verifier" onclick="verifierDepuisSecours()">🩺 Vérifier</button>
+    <button class="btn outline sm" data-i18n="fermer" onclick="document.getElementById('modeSecours').classList.remove('show')">Fermer</button>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <div class="mini-cart-bar" id="miniCartBar" onclick="ouvrirModalVente()">
@@ -1046,6 +1070,10 @@ function openDB(){
 function txStore(name, mode='readonly'){
   return db.transaction(name, mode).objectStore(name);
 }
+/* Un seul onglet écrit (P0-002) : faux tant que l'onglet ne détient pas le verrou
+   « tajer-onglet-actif », et dès qu'un autre onglet le reprend. */
+let ecritureAutorisee = false;
+const erreurOngletInactif = () => new Error('onglet inactif');
 function getAll(store){
   return new Promise((resolve,reject)=>{
     const r = txStore(store).getAll();
@@ -1055,6 +1083,7 @@ function getAll(store){
 }
 function put(store, obj){
   return new Promise((resolve,reject)=>{
+    if(!ecritureAutorisee){ reject(erreurOngletInactif()); return; }
     const r = txStore(store,'readwrite').put(obj);
     r.onsuccess = ()=>resolve(obj);
     r.onerror = reject;
@@ -1062,6 +1091,7 @@ function put(store, obj){
 }
 function del(store, id){
   return new Promise((resolve,reject)=>{
+    if(!ecritureAutorisee){ reject(erreurOngletInactif()); return; }
     const r = txStore(store,'readwrite').delete(id);
     r.onsuccess = ()=>resolve(true);
     r.onerror = reject;
@@ -1073,6 +1103,7 @@ function del(store, id){
    request failure aborts the WHOLE transaction — no partial writes survive. */
 function atomicWrite(storeNames, opsFn){
   return new Promise((resolve, reject)=>{
+    if(!ecritureAutorisee){ reject(erreurOngletInactif()); return; }
     const tx = db.transaction(storeNames, 'readwrite');
     const stores = {};
     storeNames.forEach(name => stores[name] = tx.objectStore(name));
@@ -1148,7 +1179,7 @@ const DOC = {
     argStock:(p, dispo)=> fmtQty(dispo, p ? p.unite : '')+')',
     motifPaiement:'motif_reglement_credit', motifRetour:'motif_retour_vente', motifAnnul:'motif_annulation_vente',
     confirmRetour:'confirm_retour', confirmSuppr:'confirm_supprimer_vente',
-    lienTiers:'client', lienListe:'ventes', lienRetour:'retourVente', lienAnnul:'venteAnnulee' },
+    lienTiers:'client', lienListe:'ventes', lienRetour:'retourVente', lienAnnul:'venteAnnulee', lienDoc:'vente' },
   achat:{ store:'achats', liste:()=>ACHATS, retStore:'retoursAchat', retours:()=>RETOURS_ACHAT, cleRet:'achatId',
     tiersStore:'fournisseurs', tiers:()=>FOURNISSEURS, cleTiers:'fournisseurId', prix:'prixAchat', sensStock:+1, sensCaisse:'sortie',
     errStock:'err_suppression_stock_insuffisant', errRetourStock:'err_retour_stock_insuffisant',
@@ -1156,7 +1187,7 @@ const DOC = {
     majPrixProduit:true,
     motifPaiement:'motif_paiement_fournisseur', motifRetour:'motif_retour_achat', motifAnnul:'motif_annulation_achat',
     confirmRetour:'confirm_retour_marchandise', confirmSuppr:'confirm_supprimer_achat',
-    lienTiers:'fournisseur', lienListe:'achats', lienRetour:'retourAchat', lienAnnul:'achatAnnule' }
+    lienTiers:'fournisseur', lienListe:'achats', lienRetour:'retourAchat', lienAnnul:'achatAnnule', lienDoc:'achat' }
 };
 const inverseCaisse = s => s==='entree' ? 'sortie' : 'entree';
 const montantRetourne = (K, id) => K.retours().filter(r=>r[K.cleRet]===id).reduce((s,r)=>s+r.montant, 0);
@@ -1411,6 +1442,16 @@ function verifierIntegrite(){
   const produits = new Map(PRODUITS.map(p=>[p.id, p]));
   for(const p of PRODUITS) if(!num(p.stock) || p.stock < -TOL) add('erreur','S1','produits',p.id,{stock:p.stock, unite:p.unite});
   for(const m of CAISSE) if(!num(m.montant) || m.montant < 0) add('erreur','N1','caisse',m.id);
+  // C1 (P0-005) : caisse ↔ documents. Somme des mouvements liés par type+id, et
+  // numéros couverts par des paiements ultérieurs (montant réparti, non attribuable).
+  const caisseLiee = new Map(), numerosPayes = new Set();
+  for(const m of CAISSE){
+    if(!m.lien || !num(m.montant)) continue;
+    const k = m.lien.type+'|'+m.lien.id;
+    caisseLiee.set(k, (caisseLiee.get(k)||0) + m.montant);
+    for(const n of Array.isArray(m.lien.ventes) ? m.lien.ventes : []) numerosPayes.add('client|'+n);
+    for(const n of Array.isArray(m.lien.achats) ? m.lien.achats : []) numerosPayes.add('fournisseur|'+n);
+  }
   for(const K of [DOC.vente, DOC.achat]){
     const docs = new Map(K.liste().map(d=>[d.id, d]));
     const retsParDoc = new Map();
@@ -1450,6 +1491,11 @@ function verifierIntegrite(){
       for(const k of new Set([...qLig.keys(), ...qRet.keys()])) if(Math.abs((qLig.get(k)||0) - (qRet.get(k)||0)) > TOL) d3 = true;
       if(d3) add('erreur','D3',K.store,d.id);
       if(d5) add('avertissement','D5',K.store,d.id);
+      const encaisse = caisseLiee.get(K.lienDoc+'|'+d.id) || 0;
+      const rembCaisse = caisseLiee.get(K.lienRetour+'|'+d.id) || 0;
+      const ulterieurs = numerosPayes.has(K.lienTiers+'|'+d.numero);
+      if(Math.abs(rembCaisse - remb) > TOL) add('avertissement','C1',K.store,d.id,{attendu:remb, trouve:rembCaisse});
+      else if(ulterieurs ? encaisse - paye > TOL : Math.abs(encaisse - paye) > TOL) add('avertissement','C1',K.store,d.id,{attendu:paye, trouve:encaisse});
     }
     const reste = restantParTiers(K);
     for(const x of K.tiers()){
@@ -1494,8 +1540,8 @@ function renderRapportIntegrite(){
     const cible = r.info.parent ? {store:r.store==='retoursVente'?'ventes':'achats', id:r.info.parent} : {store:r.store, id:r.id};
     const ouvrable = !!OUVRIR_ENTITE[cible.store];
     let detail = '';
-    if(r.code==='S1') detail = ' — '+t('integrite_trouve')+' '+fmtQty(r.info.stock, r.info.unite);
-    else if(r.info.attendu != null) detail = ' — '+t('integrite_attendu')+' '+fmt(r.info.attendu)+' · '+t('integrite_trouve')+' '+fmt(r.info.trouve);
+    if(r.code==='S1') detail = ' — '+t('integrite_trouve')+' '+fmtQtyH(r.info.stock, r.info.unite);
+    else if(r.info.attendu != null) detail = ' — '+t('integrite_attendu')+' '+fmtH(r.info.attendu)+' · '+t('integrite_trouve')+' '+fmtH(r.info.trouve);
     const aligner = r.code==='T2'
       ? `<button class="btn amber sm" onclick="event.stopPropagation(); alignerSolde('${r.store}','${r.id}')">${t('integrite_aligner')}</button>` : '';
     return `<div class="list-item"${ouvrable ? ` onclick="ouvrirEntiteIntegrite('${cible.store}','${cible.id}')" style="cursor:pointer;"` : ''}>
@@ -1596,6 +1642,9 @@ function toast(msg){
 }
 const ESC_MAP = {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 function esc(str){ return str==null ? '' : String(str).replace(/[&<>"']/g, c=>ESC_MAP[c]); }
+/* Variantes HTML : à utiliser dans tout gabarit injecté via innerHTML (devise et unité libres = texte utilisateur). */
+const fmtH = n => esc(fmt(n));
+const fmtQtyH = (n, unite) => esc(fmtQty(n, unite));
 function debounce(fn, ms){
   let h;
   return function(...args){ clearTimeout(h); h = setTimeout(()=>fn.apply(this,args), ms); };
@@ -1672,7 +1721,7 @@ function openParametres(){
   openModal('modalParametres');
 }
 async function sauverParametres(){
-  await put('parametres', Object.assign({id:'parametres'}, PARAMETRES));
+  await put('parametres', Object.assign({}, PARAMETRES, {id:'parametres'}));
 }
 async function majParametre(cle, valeur){
   PARAMETRES[cle] = valeur;
@@ -1721,18 +1770,9 @@ function applyTranslations(){
     themeSel.querySelector('option[value="sombre"]').textContent = t('sombre');
     themeSel.querySelector('option[value="auto"]').textContent = t('auto');
   }
-  // Re-render all dynamic views/content with the new language
-  remplirSelectProduits();
-  remplirSelectFournisseurs();
-  renderClients();
-  renderFournisseurs();
-  renderStock();
-  renderHistorique();
-  renderBilan();
-  renderVentesChart();
-  renderHomeWidgets();
-  renderVendeursList();
-  onMvtCategorieChange();
+  // Re-render all dynamic views/content with the new language (each isolated: P0-001)
+  rendreSansBloquer([remplirSelectProduits, remplirSelectFournisseurs, renderClients, renderFournisseurs,
+    renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange]);
 }
 async function withLock(btn, fn){
   if(!btn || btn.disabled) return;
@@ -1977,15 +2017,15 @@ function renderStock(){
     <div class="list-item" onclick="openProduitModal('${p.id}')" style="cursor:pointer;">
       <div>
         <div class="name">${esc(p.nom)} ${stockBas?'<span class="pill warn">'+t('pill_stockbas')+'</span>':''}</div>
-        <div class="meta">${t('stock_ligne_achat')} ${fmt(p.prixAchat)} · ${t('stock_ligne_vente')} ${fmt(p.prixVente)} · ${t('stock_ligne_valeur')} ${fmt((p.stock||0)*(p.prixAchat||0))}</div>
+        <div class="meta">${t('stock_ligne_achat')} ${fmtH(p.prixAchat)} · ${t('stock_ligne_vente')} ${fmtH(p.prixVente)} · ${t('stock_ligne_valeur')} ${fmtH((p.stock||0)*(p.prixAchat||0))}</div>
       </div>
-      <div class="amount">${fmtQty(p.stock, p.unite)}</div>
+      <div class="amount">${fmtQtyH(p.stock, p.unite)}</div>
     </div>`;
   }).join('');
 }
 function remplirSelectProduits(){
   const opts = '<option value="">'+t('opt_choisir_produit')+'</option>' + PRODUITS.map(p=>
-    `<option value="${p.id}">${esc(p.nom)} (stock: ${fmtQty(p.stock, p.unite)})</option>`).join('');
+    `<option value="${p.id}">${esc(p.nom)} (stock: ${fmtQtyH(p.stock, p.unite)})</option>`).join('');
   document.getElementById('venteProduitSelect').innerHTML = opts;
   document.getElementById('achatProduitSelect').innerHTML = opts;
   document.getElementById('vdProduitSelect').innerHTML = opts;
@@ -2044,7 +2084,7 @@ function filtrerClientVente(){
     <div class="list-item" style="cursor:pointer; padding:9px 10px;" onmousedown="choisirClientVente('${c.id}')">
       <div>
         <div class="name">${esc(c.nom)}</div>
-        <div class="meta">${esc(c.tel)||'—'}${(c.solde||0)>0 ? ' · '+t('pill_doit')+' '+fmt(c.solde) : ''}</div>
+        <div class="meta">${esc(c.tel)||'—'}${(c.solde||0)>0 ? ' · '+t('pill_doit')+' '+fmtH(c.solde) : ''}</div>
       </div>
     </div>`).join('');
   box.style.display='block';
@@ -2106,9 +2146,9 @@ function renderPanierVente(){
     return `<div class="cart-line">
       <div style="flex:1;">
         <div style="font-weight:700; font-size:13.5px;">${esc(l.nom)} ${l.horsStock?'<span class="pill warn" style="margin-left:4px;">'+t('pill_hors_stock')+'</span>':''}</div>
-        <div class="meta">${fmtQty(l.qte, l.unite)} × ${fmt(l.prixVente)}</div>
+        <div class="meta">${fmtQtyH(l.qte, l.unite)} × ${fmtH(l.prixVente)}</div>
       </div>
-      <div class="amount">${fmt(st)}</div>
+      <div class="amount">${fmtH(st)}</div>
       <button class="btn sm red" onclick="retirerLigneVente(${i})">×</button>
     </div>`;
   }).join('');
@@ -2329,8 +2369,8 @@ function renderVenteDetailContent(v){
         : '';
       const editForm = vdLignesMode==='modifier' ? `<div id="vdEditLigne_${i}" style="display:none; margin-top:6px;">
             <div class="grid2">
-              <input type="number" id="vdEditQte_${i}" value="${l.qte}" min="${dejaRetourne>0?dejaRetourne:0.01}" step="any" inputmode="decimal">
-              <input type="number" id="vdEditPU_${i}" value="${l.prixVente}" min="0" step="any" inputmode="decimal">
+              <input type="number" id="vdEditQte_${i}" value="${esc(l.qte)}" min="${dejaRetourne>0?dejaRetourne:0.01}" step="any" inputmode="decimal">
+              <input type="number" id="vdEditPU_${i}" value="${esc(l.prixVente)}" min="0" step="any" inputmode="decimal">
             </div>
             <button class="btn amber sm block" id="vdEditSave_${i}" style="margin-top:6px;" onclick="enregistrerModifLigneVente(${i})">${t('enregistrer')}</button>
           </div>` : '';
@@ -2340,7 +2380,7 @@ function renderVenteDetailContent(v){
       return `<div class="cart-line">
         <div style="flex:1;">
           <div style="font-weight:700; font-size:13.5px;">${esc(l.nom)} ${l.ajouteLe?'<span class="pill ok" style="margin-left:4px;">'+t('pill_ajoute')+'</span>':''}${pencilBtn}</div>
-          <div class="meta">${t('vendu')}: ${fmtQty(l.qte, l.unite)} × ${fmt(l.prixVente)}${dejaRetourne>0?' · '+t('deja_retourne')+': '+fmtQty(dejaRetourne, l.unite):''}</div>
+          <div class="meta">${t('vendu')}: ${fmtQtyH(l.qte, l.unite)} × ${fmtH(l.prixVente)}${dejaRetourne>0?' · '+t('deja_retourne')+': '+fmtQtyH(dejaRetourne, l.unite):''}</div>
           ${editForm}
         </div>
         ${retourInput}
@@ -2505,11 +2545,11 @@ function renderAchatDetailContent(a){
       return `<div class="cart-line">
         <div style="flex:1;">
           <div style="font-weight:700; font-size:13.5px;">${esc(l.nom)} ${l.ajouteLe?'<span class="pill ok" style="margin-left:4px;">'+t('pill_ajoute')+'</span>':''} <button type="button" class="btn outline sm" style="padding:3px 8px; font-size:11px; margin-left:6px;" onclick="toggleEditLigneAchat(${i})">✏️</button></div>
-          <div class="meta">${t('achete')}: ${fmtQty(l.qte, l.unite)} × ${fmt(l.prixAchat)}${dejaRetourne>0?' · '+t('deja_retourne')+': '+fmtQty(dejaRetourne, l.unite):''}</div>
+          <div class="meta">${t('achete')}: ${fmtQtyH(l.qte, l.unite)} × ${fmtH(l.prixAchat)}${dejaRetourne>0?' · '+t('deja_retourne')+': '+fmtQtyH(dejaRetourne, l.unite):''}</div>
           <div id="adEditLigne_${i}" style="display:none; margin-top:6px;">
             <div class="grid2">
-              <input type="number" id="adEditQte_${i}" value="${l.qte}" min="${dejaRetourne>0?dejaRetourne:0.01}" step="any" inputmode="decimal">
-              <input type="number" id="adEditPU_${i}" value="${l.prixAchat}" min="0" step="any" inputmode="decimal">
+              <input type="number" id="adEditQte_${i}" value="${esc(l.qte)}" min="${dejaRetourne>0?dejaRetourne:0.01}" step="any" inputmode="decimal">
+              <input type="number" id="adEditPU_${i}" value="${esc(l.prixAchat)}" min="0" step="any" inputmode="decimal">
             </div>
             <button class="btn amber sm block" id="adEditSave_${i}" style="margin-top:6px;" onclick="enregistrerModifLigneAchat(${i})">${t('enregistrer')}</button>
           </div>
@@ -2767,10 +2807,10 @@ function renderClients(){
     <div class="list-item" onclick="openClientDetail('${c.id}')" style="cursor:pointer;">
       <div>
         <div class="name">${esc(c.nom)}</div>
-        <div class="meta">${esc(c.tel)||'—'} · CA: ${fmt(caClientFast(c))}</div>
+        <div class="meta">${esc(c.tel)||'—'} · CA: ${fmtH(caClientFast(c))}</div>
       </div>
       <div>
-        ${ (c.solde||0)>0 ? `<span class="pill credit">${t('pill_doit')} ${fmt(c.solde)}</span>` : `<span class="pill ok">${t('pill_ajour')}</span>` }
+        ${ (c.solde||0)>0 ? `<span class="pill credit">${t('pill_doit')} ${fmtH(c.solde)}</span>` : `<span class="pill ok">${t('pill_ajour')}</span>` }
       </div>
     </div>`).join('');
 }
@@ -2795,23 +2835,23 @@ function openClientDetail(id){
       const v = op.ref;
       const st = statutPaiement(v, montantRetourneVente(v.id));
       return `<div class="list-item" onclick="openVenteDetail('${v.id}')" style="cursor:pointer;">
-        <div><div class="name">${v.numero} <span class="pill ${st.cls}">${st.label}</span></div><div class="meta">${dateFR(v.date)}</div></div>
-        <div class="amount">${fmt(v.total)}</div>
+        <div><div class="name">${esc(v.numero)} <span class="pill ${st.cls}">${st.label}</span></div><div class="meta">${dateFR(v.date)}</div></div>
+        <div class="amount">${fmtH(v.total)}</div>
       </div>`;
     }
     if(op.type==='paiement'){
       const m = op.ref;
-      const couvre = (m.lien && m.lien.ventes && m.lien.ventes.length) ? ' · '+m.lien.ventes.join(', ') : '';
+      const couvre = (m.lien && m.lien.ventes && m.lien.ventes.length) ? ' · '+esc(m.lien.ventes.join(', ')) : '';
       return `<div class="list-item">
         <div><div class="name">${t('operation_paiement')}</div><div class="meta">${dateFR(m.date)}${couvre}</div></div>
-        <div class="amount pos">+${fmt(m.montant)}</div>
+        <div class="amount pos">+${fmtH(m.montant)}</div>
       </div>`;
     }
     const r = op.ref;
     const v = VENTES.find(x=>x.id===r.venteId);
     return `<div class="list-item" onclick="openVenteDetail('${r.venteId}')" style="cursor:pointer;">
-      <div><div class="name">${t('pill_retour')}${v?' '+v.numero:''}</div><div class="meta">${dateFR(r.date)}</div></div>
-      <div class="amount neg">-${fmt(r.montant)}</div>
+      <div><div class="name">${t('pill_retour')}${v?' '+esc(v.numero):''}</div><div class="meta">${dateFR(r.date)}</div></div>
+      <div class="amount neg">-${fmtH(r.montant)}</div>
     </div>`;
   }).join('') : '<div class="empty">'+t('empty_operations')+'</div>';
   openModal('modalClientDetail');
@@ -2957,8 +2997,8 @@ function renderFournisseurs(){
 
   card.innerHTML = FOURNISSEURS.map(f=>`
     <div class="list-item" onclick="openFournisseurDetail('${f.id}')" style="cursor:pointer;">
-      <div><div class="name">${esc(f.nom)}</div><div class="meta">${esc(f.tel)||'—'} · Achats: ${fmt(achatsRealisesFast(f))}</div></div>
-      <div>${(f.solde||0)>0 ? `<span class="pill credit">${t('pill_du')} ${fmt(f.solde)}</span>` : `<span class="pill ok">${t('pill_ajour')}</span>`}</div>
+      <div><div class="name">${esc(f.nom)}</div><div class="meta">${esc(f.tel)||'—'} · Achats: ${fmtH(achatsRealisesFast(f))}</div></div>
+      <div>${(f.solde||0)>0 ? `<span class="pill credit">${t('pill_du')} ${fmtH(f.solde)}</span>` : `<span class="pill ok">${t('pill_ajour')}</span>`}</div>
     </div>`).join('');
 }
 function openFournisseurDetail(id){
@@ -2982,23 +3022,23 @@ function openFournisseurDetail(id){
       const a = op.ref;
       const st = statutPaiement(a, montantRetourneAchat(a.id));
       return `<div class="list-item" onclick="openAchatDetail('${a.id}')" style="cursor:pointer;">
-        <div><div class="name">${a.numero} <span class="pill ${st.cls}">${st.label}</span></div><div class="meta">${dateFR(a.date)}</div></div>
-        <div class="amount">${fmt(a.total)}</div>
+        <div><div class="name">${esc(a.numero)} <span class="pill ${st.cls}">${st.label}</span></div><div class="meta">${dateFR(a.date)}</div></div>
+        <div class="amount">${fmtH(a.total)}</div>
       </div>`;
     }
     if(op.type==='paiement'){
       const m = op.ref;
-      const couvre = (m.lien && m.lien.achats && m.lien.achats.length) ? ' · '+m.lien.achats.join(', ') : '';
+      const couvre = (m.lien && m.lien.achats && m.lien.achats.length) ? ' · '+esc(m.lien.achats.join(', ')) : '';
       return `<div class="list-item">
         <div><div class="name">${t('operation_paiement_effectue')}</div><div class="meta">${dateFR(m.date)}${couvre}</div></div>
-        <div class="amount pos">+${fmt(m.montant)}</div>
+        <div class="amount pos">+${fmtH(m.montant)}</div>
       </div>`;
     }
     const r = op.ref;
     const a = ACHATS.find(x=>x.id===r.achatId);
     return `<div class="list-item" onclick="openAchatDetail('${r.achatId}')" style="cursor:pointer;">
-      <div><div class="name">${t('pill_retour')}${a?' '+a.numero:''}</div><div class="meta">${dateFR(r.date)}</div></div>
-      <div class="amount neg">-${fmt(r.montant)}</div>
+      <div><div class="name">${t('pill_retour')}${a?' '+esc(a.numero):''}</div><div class="meta">${dateFR(r.date)}</div></div>
+      <div class="amount neg">-${fmtH(r.montant)}</div>
     </div>`;
   }).join('') : '<div class="empty">'+t('empty_operations')+'</div>';
   openModal('modalFournisseurDetail');
@@ -3034,8 +3074,8 @@ function renderPanierAchat(){
     const st=l.qte*l.prixAchat; total+=st;
     return `<div class="cart-line">
       <div style="flex:1;"><div style="font-weight:700; font-size:13.5px;">${esc(l.nom)}</div>
-      <div class="meta">${fmtQty(l.qte, l.unite)} × ${fmt(l.prixAchat)}</div></div>
-      <div class="amount">${fmt(st)}</div>
+      <div class="meta">${fmtQtyH(l.qte, l.unite)} × ${fmtH(l.prixAchat)}</div></div>
+      <div class="amount">${fmtH(st)}</div>
       <button class="btn sm red" onclick="retirerLigneAchat(${i})">×</button>
     </div>`;
   }).join('');
@@ -3133,10 +3173,10 @@ function renderHistorique(){
       const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
       const st = statutPaiement(v, montantRetour);
       return `<div class="list-item" onclick="openVenteDetail('${v.id}')" style="cursor:pointer;">
-        <div><div class="name">${v.numero} ${c?'· '+esc(c.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(v.date)}</div></div>
-        <div class="amount">${fmt(v.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmt(montantRetour)+')</span>':''}</div>
+        <div><div class="name">${esc(v.numero)} ${c?'· '+esc(c.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(v.date)}</div></div>
+        <div class="amount">${fmtH(v.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
       </div>`;
-    }).join('') : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+q+'"</div>' : '<div class="empty">'+t('empty_ventes_hist')+'</div>');
+    }).join('') : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>' : '<div class="empty">'+t('empty_ventes_hist')+'</div>');
   } else {
     let list = ACHATS.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
     if(q){
@@ -3151,8 +3191,8 @@ function renderHistorique(){
       const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
       const st = statutPaiement(a, montantRetour);
       return `<div class="list-item" onclick="openAchatDetail('${a.id}')" style="cursor:pointer;">
-        <div><div class="name">${a.numero} ${f?'· '+esc(f.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(a.date)}</div></div>
-        <div class="amount">${fmt(a.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmt(montantRetour)+')</span>':''}</div>
+        <div><div class="name">${esc(a.numero)} ${f?'· '+esc(f.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(a.date)}</div></div>
+        <div class="amount">${fmtH(a.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
       </div>`;
     }).join('') : '<div class="empty">'+t('empty_achats_hist')+'</div>';
   }
@@ -3224,21 +3264,23 @@ function openMouvementDetail(id){
   if(!m) return;
   window._currentMouvementId = id;
   const info = document.getElementById('mvdLienInfo');
-  if(m.lien){
-    info.style.display='block';
-    info.textContent = t('lien_mouvement_info');
-  } else {
-    info.style.display='none';
-  }
+  // P0-005 : un mouvement lié à un document (vente, achat, paiement, retour, annulation)
+  // est en lecture seule ; il se corrige depuis le document lui-même.
+  const lie = !!m.lien;
+  info.style.display = lie ? 'block' : 'none';
+  info.textContent = lie ? t('lien_mouvement_bloque') : '';
   document.getElementById('mvdCategorie').value = m.categorie || (m.type==='entree' ? 'autre_entree' : 'autre_sortie');
   document.getElementById('mvdMontant').value = m.montant;
   document.getElementById('mvdMotif').value = m.motif;
+  for(const x of ['mvdCategorie','mvdMontant','mvdMotif']) document.getElementById(x).disabled = lie;
+  for(const x of ['btnEnregistrerModifMouvement','btnSupprimerMouvement']) document.getElementById(x).style.display = lie ? 'none' : '';
   openModal('modalMouvementDetail');
 }
 async function enregistrerModifMouvement(){
   await withLock(document.getElementById('btnEnregistrerModifMouvement'), async ()=>{
     const m = CAISSE.find(x=>x.id===window._currentMouvementId);
     if(!m) return;
+    if(m.lien){ toast(t('err_mouvement_lie')); return; }
     const montant = parseFloat(document.getElementById('mvdMontant').value);
     if(!montant || montant<=0){ toast(t('err_montant')); return; }
     const categorie = document.getElementById('mvdCategorie').value;
@@ -3256,6 +3298,9 @@ async function enregistrerModifMouvement(){
 async function supprimerMouvement(){
   const id = window._currentMouvementId;
   if(!id) return;
+  const m = CAISSE.find(x=>x.id===id);
+  if(!m) return;
+  if(m.lien){ toast(t('err_mouvement_lie')); return; }
   if(!confirm(t('confirm_supprimer_mouvement'))) return;
   await withLock(document.getElementById('btnSupprimerMouvement'), async ()=>{
     await del('caisse', id);
@@ -3268,8 +3313,8 @@ async function supprimerMouvement(){
 }
 
 /* ===================== SAUVEGARDE : EXPORT / IMPORT JSON ===================== */
-async function exporterDonnees(){
-  const data = {
+function donneesExport(){
+  return {
     version: DB_VERSION,
     exporteLe: nowISO(),
     produits: PRODUITS, clients: CLIENTS, fournisseurs: FOURNISSEURS,
@@ -3277,72 +3322,127 @@ async function exporterDonnees(){
     retoursVente: RETOURS_VENTE, retoursAchat: RETOURS_ACHAT,
     vendeurs: VENDEURS, parametres: PARAMETRES
   };
+}
+function telechargerJSON(data, nomFichier){
   const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
-  const dstamp = new Date().toISOString().slice(0,10);
-  a.href = url; a.download = 'mesventes-sauvegarde-'+dstamp+'.json';
+  a.href = url; a.download = nomFichier;
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
+}
+async function exporterDonnees(){
+  const dstamp = new Date().toISOString().slice(0,10);
+  telechargerJSON(donneesExport(), 'mesventes-sauvegarde-'+dstamp+'.json');
   toast(t('toast_sauvegarde_exportee'));
 }
-/* Rejects a malformed backup before any store is touched — checks array
-   shape, string id presence, and each store's required fields. Skips keys
-   absent from the file (partial exports / older backups stay importable). */
+/* Validation STRICTE d'une sauvegarde (P0-001 / P0-004), avant toute écriture :
+   types attendus, nombres finis, dates lisibles, lignes en tableau, textes bornés,
+   identifiants et numéros sans caractères de balisage. Une seule erreur = rien n'est importé.
+   Les clés absentes du fichier restent tolérées (sauvegardes partielles / anciennes). */
+const ID_OK = /^[A-Za-z0-9_-]{1,64}$/;
+const NUMERO_OK = /^[\p{L}\p{N} _.\/#-]{1,40}$/u;
+const TXT_MAX = 500;
+const VALIDATEURS = {
+  id:   v => typeof v==='string' && ID_OK.test(v),
+  ref:  v => v==null || v==='' || (typeof v==='string' && ID_OK.test(v)),
+  txt:  v => typeof v==='string' && v.length <= TXT_MAX,
+  'txt?': v => v==null || (typeof v==='string' && v.length <= TXT_MAX),
+  'num?': v => v==null || num(v),
+  pos:  v => num(v) && v >= 0,
+  'pos?': v => v==null || (num(v) && v >= 0),
+  date: v => typeof v==='string' && !isNaN(new Date(v).getTime()),
+  'date?': v => v==null || (typeof v==='string' && !isNaN(new Date(v).getTime())),
+  'bool?': v => v==null || typeof v==='boolean',
+  numero: v => typeof v==='string' && NUMERO_OK.test(v),
+  sens: v => v==='entree' || v==='sortie',
+};
+const LIGNE_VENTE = {produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos', prixAchat:'num?', qteRetournee:'pos?', unite:'txt?'};
+const LIGNE_ACHAT = {produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos', qteRetournee:'pos?', unite:'txt?'};
+const SCHEMAS_IMPORT = {
+  produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?'},
+  clients: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
+  fournisseurs: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
+  ventes: {id:'id', date:'date', clientId:'ref', vendeurId:'ref', items:LIGNE_VENTE, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', numero:'numero', mode:'txt?'},
+  achats: {id:'id', date:'date', fournisseurId:'ref', items:LIGNE_ACHAT, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', numero:'numero'},
+  caisse: {id:'id', date:'date', type:'sens', montant:'pos', motif:'txt?', categorie:'txt?', lien:'lien'},
+  retoursVente: {id:'id', date:'date?', venteId:'id', clientId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos'}, montant:'pos'},
+  retoursAchat: {id:'id', date:'date?', achatId:'id', fournisseurId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos'}, montant:'pos'},
+  vendeurs: {id:'id', nom:'txt', actif:'bool?'}
+};
+/* Paramètres : liste blanche typée ; tout le reste (id, __proto__, clés inconnues) est ignoré. */
+const PARAMETRES_IMPORT = {
+  vibration: v => typeof v==='boolean', multiVendeur: v => typeof v==='boolean',
+  theme: v => ['clair','sombre','auto'].includes(v), devise: v => typeof v==='string' && v.length <= 12,
+  seuilDefaut: v => num(v) && v >= 0, langue: v => v==='fr' || v==='en',
+  versionDonnees: v => Number.isInteger(v) && v >= 3 && v <= VERSION_DONNEES
+};
+function parametresImportes(p){
+  const out = {};
+  if(!p || typeof p!=='object' || Array.isArray(p)) return out;
+  for(const k of Object.keys(PARAMETRES_IMPORT)) if(Object.prototype.hasOwnProperty.call(p, k) && PARAMETRES_IMPORT[k](p[k])) out[k] = p[k];
+  return out;
+}
 function validerSchemaImport(data){
   const erreurs = [];
-  const schemas = {
-    produits: ['id','nom'], clients: ['id','nom'], fournisseurs: ['id','nom'],
-    ventes: ['id','date','items','total'], achats: ['id','date','items','total'],
-    caisse: ['id','date','type','montant'],
-    retoursVente: ['id','venteId','items','montant'], retoursAchat: ['id','achatId','items','montant'],
-    vendeurs: ['id','nom']
-  };
-  for(const key of Object.keys(schemas)){
-    if(data[key]===undefined) continue;
-    if(!Array.isArray(data[key])){ erreurs.push(key+': doit être un tableau'); continue; }
-    data[key].forEach((item,i)=>{
-      if(typeof item!=='object' || item===null){ erreurs.push(key+'['+i+']: entrée invalide'); return; }
-      if(typeof item.id!=='string' || !item.id){ erreurs.push(key+'['+i+']: id manquant'); return; }
-      schemas[key].forEach(f=>{ if(item[f]===undefined) erreurs.push(key+'['+i+']: champ "'+f+'" manquant'); });
-    });
-    if(erreurs.length>8) break; // cap: enough to diagnose without building a huge toast
-  }
-  // Stored-XSS guard: every id / *Id field must match the uid() alphabet.
-  const ID_OK = /^[A-Za-z0-9_-]{1,64}$/;
-  (function scan(o, path, depth){
-    if(erreurs.length>8 || depth>6 || o===null || typeof o!=='object') return;
-    for(const k of Object.keys(o)){
-      const v = o[k];
-      if((k==='id' || /Id$/.test(k)) && v!=null && v!=='' && !(typeof v==='string' && ID_OK.test(v))) erreurs.push(path+'.'+k+': identifiant invalide');
-      else if(v && typeof v==='object') scan(v, path+'.'+k, depth+1);
+  const err = (chemin, cle) => { if(erreurs.length < 20) erreurs.push(chemin+' : '+t(cle)); };
+  if(!data || typeof data!=='object' || Array.isArray(data)){ err('import', 'import_err_objet'); return erreurs; }
+  // Une sauvegarde TAJER contient toujours au moins ces listes : sinon l'import viderait tout.
+  for(const cle of ['produits','clients','ventes']) if(!Array.isArray(data[cle])){ err(cle, 'import_err_pas_sauvegarde'); return erreurs; }
+  const verifierObjet = (o, schema, chemin) => {
+    if(!o || typeof o!=='object' || Array.isArray(o)){ err(chemin, 'import_err_objet'); return; }
+    for(const [champ, regle] of Object.entries(schema)){
+      const v = o[champ], c = chemin+'.'+champ;
+      if(regle==='lien'){
+        if(v==null) continue;
+        if(typeof v!=='object' || Array.isArray(v) || !VALIDATEURS.txt(v.type) || !VALIDATEURS.ref(v.id)){ err(c, 'import_err_type'); continue; }
+        for(const l of ['ventes','achats']) if(v[l]!=null && (!Array.isArray(v[l]) || !v[l].every(VALIDATEURS.numero))) err(c+'.'+l, 'import_err_type');
+      } else if(typeof regle==='object'){
+        if(!Array.isArray(v)){ err(c, 'import_err_tableau'); continue; }
+        v.forEach((ligne, i)=> verifierObjet(ligne, regle, c+'['+i+']'));
+      } else if(!VALIDATEURS[regle](v)){
+        err(c, v===undefined ? 'import_err_manquant' : 'import_err_type');
+      }
     }
-  })(data, 'import', 0);
+  };
+  for(const [store, schema] of Object.entries(SCHEMAS_IMPORT)){
+    if(data[store]===undefined) continue;
+    if(!Array.isArray(data[store])){ err(store, 'import_err_tableau'); continue; }
+    data[store].forEach((o, i)=> verifierObjet(o, schema, store+'['+i+']'));
+  }
+  const p = data.parametres;
+  if(p!==undefined && (!p || typeof p!=='object' || Array.isArray(p))) err('parametres', 'import_err_objet');
+  else if(p && p.versionDonnees!=null && !(Number.isInteger(p.versionDonnees) && p.versionDonnees <= VERSION_DONNEES)) err('parametres.versionDonnees', 'import_err_version');
   return erreurs;
 }
+const aDesDonnees = () => [PRODUITS, CLIENTS, FOURNISSEURS, VENTES, ACHATS, CAISSE, RETOURS_VENTE, RETOURS_ACHAT, VENDEURS].some(a=>a.length);
 async function importerDonnees(evt){
   const file = evt.target.files[0];
   if(!file) return;
   if(!confirm(t('confirm_import'))){
     evt.target.value=''; return;
   }
+  let data;
+  try{ data = JSON.parse(await file.text()); }
+  catch(e){ toast(t('err_fichier_invalide')+t('import_err_json')); evt.target.value=''; return; }
+
+  const erreurs = validerSchemaImport(data);
+  if(erreurs.length){
+    toast(t('err_fichier_invalide')+erreurs.slice(0,3).join(' · '));
+    evt.target.value='';
+    return;
+  }
+
+  // Filet de sécurité : copie des données actuelles téléchargée AVANT de les remplacer.
+  if(aDesDonnees()){
+    try{ telechargerJSON(donneesExport(), 'mesventes-avant-import-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json'); }
+    catch(e){ console.error(e); toast(t('err_sauvegarde_avant_import')); evt.target.value=''; return; }
+  }
+
+  const stores = {produits:'produits', clients:'clients', fournisseurs:'fournisseurs', ventes:'ventes', achats:'achats', caisse:'caisse', retoursVente:'retoursVente', retoursAchat:'retoursAchat', vendeurs:'vendeurs'};
+  const storeNames = Object.values(stores);
   try{
-    const text = await file.text();
-    const data = JSON.parse(text);
-
-    const erreurs = validerSchemaImport(data);
-    if(erreurs.length){
-      toast(t('err_fichier_invalide')+erreurs.slice(0,3).join(' · '));
-      evt.target.value='';
-      return;
-    }
-
-    const stores = {produits:'produits', clients:'clients', fournisseurs:'fournisseurs', ventes:'ventes', achats:'achats', caisse:'caisse', retoursVente:'retoursVente', retoursAchat:'retoursAchat', vendeurs:'vendeurs'};
-    const storeNames = Object.values(stores);
-
-    // Single atomic transaction across all 9 stores: either the whole
-    // import lands, or nothing does — no more partially-cleared stores if
-    // a put() fails midway through the old sequential loop.
+    // Une seule transaction sur les 9 stores : tout l'import, ou rien.
     await atomicWrite(storeNames, (txStores)=>{
       for(const key of Object.keys(stores)){
         const storeName = stores[key];
@@ -3351,14 +3451,21 @@ async function importerDonnees(evt){
         items.forEach(item => txStores[storeName].put(item));
       }
     });
+  }catch(e){
+    console.error(e); toast(t('err_operation_echouee')); evt.target.value=''; return;
+  }
+  evt.target.value='';
 
-    PRODUITS = data.produits||[]; CLIENTS = data.clients||[]; FOURNISSEURS = data.fournisseurs||[];
-    VENTES = data.ventes||[]; ACHATS = data.achats||[]; CAISSE = data.caisse||[];
-    RETOURS_VENTE = data.retoursVente||[]; RETOURS_ACHAT = data.retoursAchat||[];
-    VENDEURS = data.vendeurs||[];
-    if(data.parametres){ PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, data.parametres); await chargerLangue(PARAMETRES.langue || 'fr'); applyTranslations(); }
+  // Écrit : à partir d'ici une erreur n'invalide plus le fichier, elle passe en mode secours.
+  PRODUITS = data.produits||[]; CLIENTS = data.clients||[]; FOURNISSEURS = data.fournisseurs||[];
+  VENTES = data.ventes||[]; ACHATS = data.achats||[]; CAISSE = data.caisse||[];
+  RETOURS_VENTE = data.retoursVente||[]; RETOURS_ACHAT = data.retoursAchat||[];
+  VENDEURS = data.vendeurs||[];
+  try{
+    const params = parametresImportes(data.parametres);
+    if(data.parametres){ PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, params); await chargerLangue(PARAMETRES.langue || 'fr'); applyTranslations(); }
     // Version de données du FICHIER (absente = sauvegarde ancienne → 3) : rejoue les migrations.
-    PARAMETRES.versionDonnees = (data.parametres && data.parametres.versionDonnees) || 3;
+    PARAMETRES.versionDonnees = params.versionDonnees || 3;
     await sauverParametres();
     await migrerDonnees();
     remplirSelectProduits(); remplirSelectFournisseurs();
@@ -3366,9 +3473,9 @@ async function importerDonnees(evt){
     renderVentesChart(); renderHomeWidgets(); appliquerVisibiliteVendeur();
     toast(t('toast_donnees_restaurees'));
   }catch(e){
-    toast(t('err_fichier_invalide')+e.message);
+    console.error(e);
+    afficherModeSecours();
   }
-  evt.target.value='';
 }
 
 /* ===================== BILAN / DASHBOARD ===================== */
@@ -3423,7 +3530,7 @@ function renderBilan(){
     card.innerHTML = lignes.length ? lignes.map((l,i)=>`
       <div class="list-item">
         <div><div class="name">${i===0?'🥇 ':i===1?'🥈 ':i===2?'🥉 ':''}${esc(l.nom)}</div><div class="meta">${l.nb} ${t('ventes_label')}</div></div>
-        <div class="amount">${fmt(l.total)}</div>
+        <div class="amount">${fmtH(l.total)}</div>
       </div>`).join('') : '<div class="empty">'+t('empty_classement')+'</div>';
   }
 
@@ -3443,7 +3550,7 @@ function renderBilan(){
       : m.categorie==='solde_initial' ? '<span class="pill ok" style="margin-right:6px;">'+t('cat_solde_initial')+'</span>' : '';
     return `<div class="list-item" onclick="openMouvementDetail('${m.id}')" style="cursor:pointer;">
       <div><div class="name">${badge}${esc(m.motif)}</div><div class="meta">${dateFR(m.date)}</div></div>
-      <div class="amount ${m.type==='entree'?'pos':'neg'}">${m.type==='entree'?'+':'-'}${fmt(m.montant)}</div>
+      <div class="amount ${m.type==='entree'?'pos':'neg'}">${m.type==='entree'?'+':'-'}${fmtH(m.montant)}</div>
     </div>`;
   }).join('') : '<div class="empty">'+t('empty_mouvements')+'</div>';
 }
@@ -3502,9 +3609,9 @@ function renderVentesChart(){
     const y = (h-padBottom) - barH;
     const labelEch = (labels[i]+'').replace(/'/g,"\\'");
     bars += `<rect x="${i*(barW+gap)}" y="0" width="${barW}" height="${h}" fill="transparent" style="cursor:pointer;" onclick="afficherJourDetail(event,'${labelEch}',${v},${counts[i]})"></rect>`;
-    bars += `<rect x="${x}" y="${y}" width="${barWReduced}" height="${barH}" rx="3" fill="url(#hexBarFill)" style="pointer-events:none;"><title>${labels[i]} : ${fmt(v)} (${counts[i]} ${t('ventes_label')})</title></rect>`;
+    bars += `<rect x="${x}" y="${y}" width="${barWReduced}" height="${barH}" rx="3" fill="url(#hexBarFill)" style="pointer-events:none;"><title>${esc(labels[i])} : ${fmtH(v)} (${counts[i]} ${t('ventes_label')})</title></rect>`;
     bars += `<rect x="${x}" y="${y}" width="${barWReduced}" height="${barH}" rx="3" fill="url(#hexPattern)" style="pointer-events:none;"></rect>`;
-    bars += `<text x="${x+barWReduced/2}" y="${h-4}" font-size="8" text-anchor="middle" style="fill:var(--muted); pointer-events:none;">${labels[i]}</text>`;
+    bars += `<text x="${x+barWReduced/2}" y="${h-4}" font-size="8" text-anchor="middle" style="fill:var(--muted); pointer-events:none;">${esc(labels[i])}</text>`;
   });
   box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" style="width:100%; height:120px; display:block;">
     <defs>
@@ -3529,7 +3636,7 @@ function renderVentesChart(){
 let dayPopoverTimeout = null;
 function afficherJourDetail(evt, label, valeur, nb){
   const pop = document.getElementById('dayPopover');
-  pop.innerHTML = label+'<br><span style="font-weight:900; font-size:14px;">'+fmt(valeur)+'</span><br><span style="font-weight:500; opacity:.8;">'+nb+' '+t('ventes_label')+'</span>';
+  pop.innerHTML = esc(label)+'<br><span style="font-weight:900; font-size:14px;">'+fmtH(valeur)+'</span><br><span style="font-weight:500; opacity:.8;">'+nb+' '+t('ventes_label')+'</span>';
   const rect = evt.currentTarget.closest('svg').getBoundingClientRect();
   pop.style.left = Math.min(window.innerWidth-140, Math.max(8, evt.clientX-60))+'px';
   let topPos = rect.top - 66;
@@ -3632,24 +3739,24 @@ function rechercheGlobaleInput(){
   produits.forEach(p=>{
     html += `<div class="search-result-item" onclick="rechercheChoisirProduit('${p.id}')">
       <span class="search-result-tag">${t('tag_produit')}</span>
-      <div style="flex:1;"><div class="name">${esc(p.nom)}</div><div class="meta">Stock: ${fmtQty(p.stock, p.unite)} · Vente: ${fmt(p.prixVente)}</div></div>
+      <div style="flex:1;"><div class="name">${esc(p.nom)}</div><div class="meta">Stock: ${fmtQtyH(p.stock, p.unite)} · Vente: ${fmtH(p.prixVente)}</div></div>
     </div>`;
   });
   clients.forEach(c=>{
     html += `<div class="search-result-item" onclick="rechercheOuvrirClient('${c.id}')">
       <span class="search-result-tag">${t('tag_client')}</span>
-      <div style="flex:1;"><div class="name">${esc(c.nom)}</div><div class="meta">${(c.solde||0)>0 ? t('pill_doit')+' '+fmt(c.solde) : t('pill_ajour')}</div></div>
+      <div style="flex:1;"><div class="name">${esc(c.nom)}</div><div class="meta">${(c.solde||0)>0 ? t('pill_doit')+' '+fmtH(c.solde) : t('pill_ajour')}</div></div>
     </div>`;
   });
   ventes.forEach(v=>{
     const c = CLIENTS.find(x=>x.id===v.clientId);
     html += `<div class="search-result-item" onclick="rechercheOuvrirVente('${v.id}')">
       <span class="search-result-tag">${t('tag_vente')}</span>
-      <div style="flex:1;"><div class="name">${v.numero}${c?' · '+esc(c.nom):''}</div><div class="meta">${fmt(v.total)}</div></div>
+      <div style="flex:1;"><div class="name">${esc(v.numero)}${c?' · '+esc(c.nom):''}</div><div class="meta">${fmtH(v.total)}</div></div>
     </div>`;
   });
 
-  box.innerHTML = html || '<div class="search-empty">'+t('aucun_resultat')+' "'+q+'"</div>';
+  box.innerHTML = html || '<div class="search-empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>';
   box.style.display = 'block';
 }
 function fermerRechercheGlobale(){
@@ -3774,9 +3881,91 @@ function plateformeInit(){
   routerHash(location.hash);
 }
 
+/* ===================== ONGLET UNIQUE (P0-002) =====================
+   Chaque onglet garde toutes les données en mémoire et réécrit des objets entiers :
+   deux onglets actifs = mises à jour perdues. Un seul onglet détient le verrou Web Locks
+   « tajer-onglet-actif » et peut écrire ; les autres affichent un écran « Utiliser ici ».
+   Reprendre la main prévient l'onglet actif (BroadcastChannel), qui libère le verrou et
+   se met en pause : ses écritures sont refusées (ecritureAutorisee = false). */
+const VERROU_ONGLET = 'tajer-onglet-actif';
+let libererVerrou = null;
+let appInitialisee = false;
+const canalOnglets = ('BroadcastChannel' in window) ? new BroadcastChannel('tajer-onglets') : null;
+function prendreVerrou(essai){
+  return new Promise((resolve, reject)=>{
+    navigator.locks.request(VERROU_ONGLET, essai ? {ifAvailable:true} : {}, (lock)=>{
+      if(!lock){ resolve(false); return; }
+      resolve(true);
+      return new Promise(r=>{ libererVerrou = r; });   // tenu jusqu'à reprise par un autre onglet ou fermeture
+    }).catch(reject);
+  });
+}
+function masquerChargement(){
+  const loader = document.getElementById('loadingOverlay');
+  if(loader){
+    loader.style.opacity = '0';
+    setTimeout(()=>{ loader.style.display='none'; }, 300);
+  }
+}
+function afficherOngletInactif(raison){
+  const el = document.getElementById('ongletInactif');
+  document.getElementById('ongletInactifTexte').textContent = t(raison==='repris' ? 'onglet_repris_texte' : 'onglet_autre_texte');
+  document.getElementById('btnUtiliserIci').disabled = false;
+  el.classList.add('show');
+  masquerChargement();
+}
+if(canalOnglets) canalOnglets.onmessage = (e)=>{
+  if(!e.data || e.data.type!=='prise' || !libererVerrou) return;
+  ecritureAutorisee = false;
+  const liberer = libererVerrou; libererVerrou = null;
+  afficherOngletInactif('repris');
+  liberer();
+};
+async function utiliserIci(){
+  const btn = document.getElementById('btnUtiliserIci');
+  if(btn.disabled) return;
+  btn.disabled = true;
+  if(canalOnglets) canalOnglets.postMessage({type:'prise'});
+  try{ await prendreVerrou(false); }catch(e){ btn.disabled = false; return; }
+  if(appInitialisee){ location.reload(); return; }   // mémoire périmée : repartir de la base
+  ecritureAutorisee = true;
+  document.getElementById('ongletInactif').classList.remove('show');
+  init();
+}
+async function demarrer(){
+  if(!(navigator.locks && navigator.locks.request)){ ecritureAutorisee = true; return init(); }   // navigateur sans Web Locks : comportement antérieur
+  let actif = true;
+  try{ actif = await prendreVerrou(true); }catch(e){ actif = true; }
+  if(actif){ ecritureAutorisee = true; return init(); }
+  // Onglet en attente : lecture seule de la langue, aucune donnée chargée en mémoire.
+  try{ await openDB(); await chargerParametres(); }catch(e){}
+  await chargerLangue(PARAMETRES.langue || 'fr');
+  document.querySelectorAll('#ongletInactif [data-i18n]').forEach(el=>{ el.textContent = t(el.getAttribute('data-i18n')); });
+  afficherOngletInactif('autre');
+}
+
+/* ===================== MODE SECOURS (P0-001) =====================
+   Une donnée illisible ne doit plus bloquer l'écran de chargement : chaque rendu est
+   isolé, et un bandeau propose d'exporter les données et de lancer la vérification. */
+function afficherModeSecours(){
+  const el = document.getElementById('modeSecours');
+  if(el) el.classList.add('show');
+}
+function rendreSansBloquer(fns){
+  let echecs = 0;
+  for(const f of fns){ try{ f(); }catch(e){ console.error(e); echecs++; } }
+  if(echecs) afficherModeSecours();
+  return echecs;
+}
+function verifierDepuisSecours(){
+  try{ ouvrirRapportIntegrite(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
+}
+
 async function init(){
+  if(appInitialisee) return;
+  appInitialisee = true;
   try{
-    await openDB();
+    if(!db) await openDB();
     [PRODUITS, CLIENTS, FOURNISSEURS, VENTES, ACHATS, CAISSE, RETOURS_VENTE, RETOURS_ACHAT, VENDEURS] = await Promise.all([
       getAll('produits'), getAll('clients'), getAll('fournisseurs'), getAll('ventes'), getAll('achats'), getAll('caisse'), getAll('retoursVente'), getAll('retoursAchat'), getAll('vendeurs')
     ]);
@@ -3787,28 +3976,18 @@ async function init(){
   try{ if(db) await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
   await chargerLangue(PARAMETRES.langue || 'fr');
   document.documentElement.lang = PARAMETRES.langue || 'fr';
-  applyTranslations();
-  remplirSelectProduits();
-  remplirSelectFournisseurs();
-  remplirSelectVendeurs();
-  resetPaiementVente();
-  tickClock();
-  renderBilan();
-  renderVentesChart();
-  renderHomeWidgets();
-  appliquerVisibiliteVendeur();
-  document.getElementById('venteDateHeure').value = auMaintenantLocal();
+  rendreSansBloquer([
+    applyTranslations, remplirSelectProduits, remplirSelectFournisseurs, remplirSelectVendeurs,
+    resetPaiementVente, tickClock, renderBilan, renderVentesChart, renderHomeWidgets, appliquerVisibiliteVendeur,
+    ()=>{ document.getElementById('venteDateHeure').value = auMaintenantLocal(); }
+  ]);
 
   plateformeInit();
   (window.requestIdleCallback || (f=>setTimeout(f, 1500)))(()=>{ try{ majBadgeIntegrite(verifierIntegrite()); }catch(e){ console.error(e); } });
 
-  const loader = document.getElementById('loadingOverlay');
-  if(loader){
-    loader.style.opacity = '0';
-    setTimeout(()=>{ loader.style.display='none'; }, 300);
-  }
+  masquerChargement();
 }
-init();
+demarrer();
 </script>
 </body>
 </html>
