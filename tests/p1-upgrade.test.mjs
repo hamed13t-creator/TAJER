@@ -57,6 +57,7 @@ async function scenario(w, d) {
 const ORACLE = { soldeA: 30 + 200 - 120 - 100, soldeB: 60, soldeF: 100 - 50 - 30, stockP1: 20 - 2 - 1 + 1, stockP2: 50 - 4 + 10, caisse: 100 + 40 + 120 - 50 - 30 + 1000 };
 
 const rows = [];
+let current = null;
 for (const [commit, label] of VERSIONS) {
   const br = newBrowser();
   const old = await boot(path.join(oldDir, commit), { browser: br });
@@ -81,17 +82,39 @@ for (const [commit, label] of VERSIONS) {
     versionDonnees: G(w, 'PARAMETRES.versionDonnees'),
     integrity: integ,
     alignerWouldSet: { A: attenduA, F: attenduF },
+    // P1-001: actually press "Aligner" on both tiers (confirm accepted) and read the stored balances back
+    afterAligner: await (async () => { await G(w, `alignerSolde('clients','${ids.A}')`); await G(w, `alignerSolde('fournisseurs','${ids.F}')`); await tick(40);
+      const db = await dumpDB(br.idb); return { A: db.clients.find((c) => c.id === ids.A).solde, F: db.fournisseurs.find((f) => f.id === ids.F).solde }; })(),
   });
   cur.close();
 }
+// The current build itself, on a fresh database: must match the oracle exactly (D4: oldest debt first).
+{
+  const r = await boot(repo);
+  await scenario(r.w, r.d);
+  const ids = { A: G(r.w, "CLIENTS.find(c=>c.nom==='Ali').id"), B: G(r.w, "CLIENTS.find(c=>c.nom==='Badr').id"), F: G(r.w, 'FOURNISSEURS[0].id'),
+    P1: G(r.w, "PRODUITS.find(p=>p.nom==='Riz').id"), P2: G(r.w, "PRODUITS.find(p=>p.nom==='Huile').id") };
+  const x = (id, store) => G(r.w, `(${store}.find(o=>o.id==='${id}')||{})`);
+  current = { soldeA: x(ids.A, 'CLIENTS').solde, soldeB: x(ids.B, 'CLIENTS').solde, soldeF: x(ids.F, 'FOURNISSEURS').solde,
+    stockP1: x(ids.P1, 'PRODUITS').stock, stockP2: x(ids.P2, 'PRODUITS').stock, caisse: G(r.w, 'soldeCaisseActuel()'),
+    integrity: G(r.w, 'verifierIntegrite().map(r=>r.code)') };
+  r.close();
+}
 console.log(JSON.stringify(rows, null, 1));
+console.log('current build, fresh DB:', JSON.stringify(current));
 // Assertions: no data lost, boots, balances preserved, and "Aligner" (T2 repair) never moves a balance away from the oracle
 const fails = [];
 for (const r of rows) {
   if (!r.booted) fails.push(r.version + ': did not boot');
   if (r.storesLostRecords.length) fails.push(r.version + ': lost records in ' + r.storesLostRecords);
-  if (r.integrity.some((c) => c.startsWith('T2')) && (r.alignerWouldSet.A !== r.soldeA[1] || r.alignerWouldSet.F !== r.soldeF[1]))
-    fails.push(`${r.version}: T2 "Aligner" would set A=${r.alignerWouldSet.A} (true ${r.soldeA[1]}), F=${r.alignerWouldSet.F} (true ${r.soldeF[1]})`);
+  // The old build's recorded balances are the truth for its own data (its policy at the time). Upgrading must not
+  // flag them as errors, and "Aligner" must leave them unchanged.
+  if (r.integrity.some((c) => c.startsWith('T2'))) fails.push(`${r.version}: T2 error on a correct balance (${r.integrity})`);
+  if (r.afterAligner.A !== r.soldeA[0] || r.afterAligner.F !== r.soldeF[0])
+    fails.push(`${r.version}: "Aligner" changed A ${r.soldeA[0]}→${r.afterAligner.A}, F ${r.soldeF[0]}→${r.afterAligner.F}`);
 }
+for (const k of ['soldeA', 'soldeB', 'soldeF', 'stockP1', 'stockP2', 'caisse'])
+  if (current[k] !== ORACLE[k]) fails.push(`current build: ${k} = ${current[k]}, oracle ${ORACLE[k]}`);
+if (current.integrity.length) fails.push('current build: integrity ' + current.integrity);
 console.log(fails.length ? 'FAIL\n' + fails.join('\n') : 'PASS');
 process.exit(fails.length ? 1 : 0);
