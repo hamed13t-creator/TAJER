@@ -110,15 +110,16 @@ export async function boot(repo, { browser, idb, confirm = () => true, seed, wai
     for (let i = 0; i < 300; i++) {
       await tick(10);
       const l = w.document.getElementById('loadingOverlay');
+      if (!l) { await tick(400); break; }                 // very old versions had no loader
       if (l && l.style.opacity === '0') break;
       const inactive = w.document.getElementById('ongletInactif');
       if (inactive && inactive.classList.contains('show')) break;
     }
     await tick(30);
   }
-  const close = () => { browser.closeTab(tabId); w.close(); };
+  const close = () => { try { w.eval('typeof db!=="undefined" && db && db.close()'); } catch (e) {} browser.closeTab(tabId); w.close(); };
   return { w, d: w.document, browser, errors, tabId, close,
-    booted: w.document.getElementById('loadingOverlay').style.opacity === '0' };
+    booted: !w.document.getElementById('loadingOverlay') || w.document.getElementById('loadingOverlay').style.opacity === '0' };
 }
 
 /* Raw IndexedDB seeding (bypasses the app): rows = {store: [objects]} */
