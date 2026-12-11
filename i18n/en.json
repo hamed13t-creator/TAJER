@@ -408,5 +408,21 @@
   "sauvegarde_jamais": "never",
   "err_fournisseur_requis_credit": "Choose a supplier: a purchase that is not fully paid must belong to a supplier.",
   "avis_fonds_caisse": "New: the cash balance now includes the opening cash (money already in the drawer at the start), so it matches the drawer. Opening cash:",
-  "compris": "Got it"
+  "compris": "Got it",
+  "afficher_plus": "Show more",
+  "ticket_titre": "Receipt",
+  "boutique_nom": "Shop name",
+  "boutique_adresse": "Address",
+  "boutique_tel": "Phone",
+  "ticket_pied": "Message at the bottom of the receipt",
+  "ticket_largeur": "Paper",
+  "ticket_encodage": "Characters",
+  "encodage_ascii": "No accents (safe)",
+  "encodage_cp858": "Accents (page 19)",
+  "encodage_cp1252": "Accents (page 16)",
+  "ticket_encodage_desc": "If accents print badly, keep “No accents”.",
+  "test_impression": "🖨️ Print a test",
+  "test_impression_ligne": "TAJER print test",
+  "impression_annulee": "Printing cancelled",
+  "err_impression_bt": "Bluetooth printing is not available on this device. Use “Share”."
 }

@@ -506,7 +506,7 @@
       <button id="histTabVentes" class="active" data-i18n="ventes" onclick="switchHistTab('ventes')">Ventes</button>
       <button id="histTabAchats" data-i18n="achats" onclick="switchHistTab('achats')">Achats</button>
     </div>
-    <div class="card search-box"><input type="text" id="historiqueSearch" data-i18n-ph="rechercher_historique" placeholder="Rechercher un numéro, client, fournisseur..." oninput="renderHistorique()"></div>
+    <div class="card search-box"><input type="text" id="historiqueSearch" data-i18n-ph="rechercher_historique" placeholder="Rechercher un numéro, client, fournisseur..." oninput="rechercheHistoriqueInput()"></div>
     <div class="card" id="historiqueListCard"></div>
   </section>
 
@@ -990,6 +990,37 @@
     <div class="card">
       <label class="field" style="margin-top:0;" data-i18n="symbole_monetaire">Symbole monétaire</label>
       <input type="text" id="paramDevise" placeholder="Ex: DH, DA, FCFA, €" oninput="majParametre('devise', this.value)">
+    </div>
+
+    <div class="card">
+      <div class="name" style="font-size:13.5px;" data-i18n="ticket_titre">Ticket de caisse</div>
+      <label class="field" data-i18n="boutique_nom">Nom de la boutique</label>
+      <input type="text" id="paramBoutiqueNom" maxlength="40" oninput="majParametre('boutiqueNom', this.value)">
+      <label class="field" data-i18n="boutique_adresse">Adresse</label>
+      <input type="text" id="paramBoutiqueAdresse" maxlength="80" oninput="majParametre('boutiqueAdresse', this.value)">
+      <label class="field" data-i18n="boutique_tel">Téléphone</label>
+      <input type="text" id="paramBoutiqueTel" maxlength="40" inputmode="tel" oninput="majParametre('boutiqueTel', this.value)">
+      <label class="field" data-i18n="ticket_pied">Message en bas du ticket</label>
+      <input type="text" id="paramTicketPied" maxlength="80" oninput="majParametre('ticketPied', this.value)">
+      <div class="grid2">
+        <div>
+          <label class="field" data-i18n="ticket_largeur">Papier</label>
+          <select id="paramTicketLargeur" onchange="majParametre('ticketLargeur', this.value==='48' ? 48 : 32)">
+            <option value="32">58 mm</option>
+            <option value="48">80 mm</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" data-i18n="ticket_encodage">Caractères</label>
+          <select id="paramTicketEncodage" onchange="majParametre('ticketEncodage', this.value)">
+            <option value="ascii" data-i18n="encodage_ascii">Sans accents (sûr)</option>
+            <option value="cp858" data-i18n="encodage_cp858">Accents (page 19)</option>
+            <option value="cp1252" data-i18n="encodage_cp1252">Accents (page 16)</option>
+          </select>
+        </div>
+      </div>
+      <div class="meta" style="margin-top:6px;" data-i18n="ticket_encodage_desc">Si les accents sortent mal, garde « Sans accents ».</div>
+      <button type="button" class="btn outline block" style="margin-top:10px;" data-i18n="test_impression" onclick="imprimerTest()">🖨️ Imprimer un test</button>
     </div>
 
     <div class="card" style="margin-bottom:0;">
@@ -1844,6 +1875,12 @@ function remplirParametresUI(){
   document.getElementById('paramDevise').value = PARAMETRES.devise || '';
   document.getElementById('paramSeuilDefaut').value = PARAMETRES.seuilDefaut!=null ? PARAMETRES.seuilDefaut : 5;
   document.getElementById('paramLangue').value = PARAMETRES.langue || 'fr';
+  document.getElementById('paramBoutiqueNom').value = PARAMETRES.boutiqueNom || '';
+  document.getElementById('paramBoutiqueAdresse').value = PARAMETRES.boutiqueAdresse || '';
+  document.getElementById('paramBoutiqueTel').value = PARAMETRES.boutiqueTel || '';
+  document.getElementById('paramTicketPied').value = PARAMETRES.ticketPied || '';
+  document.getElementById('paramTicketLargeur').value = String(largeurTicket());
+  document.getElementById('paramTicketEncodage').value = PARAMETRES.ticketEncodage || 'ascii';
   afficherEtatSauvegarde();
 }
 function openParametres(){
@@ -1914,7 +1951,8 @@ function applyTranslations(){
   }
   // Re-render all dynamic views/content with the new language (each isolated: P0-001)
   rendreSansBloquer([remplirSelectProduits, remplirSelectFournisseurs, renderClients, renderFournisseurs,
-    renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange]);
+    renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange,
+    remplirSelectVendeurs, afficherEtatSauvegarde, verifierRappelSauvegarde]);   // P6-001
 }
 /* P1-004 : UNE seule opération d'écriture à la fois dans l'onglet. Le verrou par bouton
    ne suffisait pas : paiement + retour sur la même vente partaient du même état et le
@@ -2017,7 +2055,7 @@ function switchView(name){
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
   if(name==='clients') renderClients();
   if(name==='achats') renderFournisseurs();
-  if(name==='historique') renderHistorique();
+  if(name==='historique') renderHistorique(true);
   if(name==='bilan') renderBilan();
   if(name==='vente') reafficherModalVenteSiEnCours();
   updateMiniCartBar();
@@ -2467,30 +2505,67 @@ async function validerVente(){
   });
   majEtatBoutonValiderVente();
 }
-function afficherRecuVente(vente){
+/* P5-005 : ticket mis en page pour la largeur du papier (58 mm = 32 colonnes, 80 mm = 48),
+   en-tête de la boutique (Paramètres), noms longs coupés, montants alignés à droite. */
+function largeurTicket(){ return PARAMETRES.ticketLargeur===48 ? 48 : 32; }
+function couperTexte(txt, L){
+  const out = []; let ligne = '';
+  for(const mot of String(txt||'').split(/\s+/).filter(Boolean)){
+    let m = mot;
+    while(m.length > L){ if(ligne){ out.push(ligne); ligne=''; } out.push(m.slice(0, L)); m = m.slice(L); }
+    if(!m) continue;
+    if(!ligne) ligne = m;
+    else if(ligne.length + 1 + m.length <= L) ligne += ' ' + m;
+    else { out.push(ligne); ligne = m; }
+  }
+  if(ligne) out.push(ligne);
+  return out.length ? out : [''];
+}
+function centrerTexte(txt, L){
+  return couperTexte(txt, L).map(l=> ' '.repeat(Math.max(0, Math.floor((L - l.length)/2))) + l);
+}
+function ligneGaucheDroite(g, d, L){
+  g = String(g); d = String(d);
+  if(g.length + 1 + d.length <= L) return [g + ' '.repeat(L - g.length - d.length) + d];
+  const lignes = couperTexte(g, L);
+  const der = lignes[lignes.length-1];
+  if(der.length + 1 + d.length <= L){ lignes[lignes.length-1] = der + ' '.repeat(L - der.length - d.length) + d; return lignes; }
+  return lignes.concat([' '.repeat(Math.max(0, L - d.length)) + d]);
+}
+function texteRecuVente(vente, L){
+  L = L || largeurTicket();
   const client = CLIENTS.find(c=>c.id===vente.clientId);
-  let txt = '';
-  txt += '         TAJER\n';
-  txt += '------------------------\n';
-  txt += t('recu_bon')+': '+vente.numero+'\n';
-  txt += dateFR(vente.date)+'\n';
-  if(client) txt += t('nom')+': '+client.nom+'\n';
-  txt += '------------------------\n';
+  const trait = '-'.repeat(L);
+  const out = [];
+  out.push(...centrerTexte(PARAMETRES.boutiqueNom || 'TAJER', L));
+  if(PARAMETRES.boutiqueAdresse) out.push(...centrerTexte(PARAMETRES.boutiqueAdresse, L));
+  if(PARAMETRES.boutiqueTel) out.push(...centrerTexte(PARAMETRES.boutiqueTel, L));
+  out.push(trait);
+  out.push(...ligneGaucheDroite(t('recu_bon')+': '+vente.numero, '', L));
+  out.push(dateFR(vente.date));
+  if(client) out.push(...couperTexte(t('nom')+': '+client.nom, L));
+  out.push(trait);
   for(const l of vente.items){
-    txt += l.nom+'\n';
-    txt += '  '+fmtQty(l.qte, l.unite)+' x '+fmt(l.prixVente)+' = '+fmt(l.qte*l.prixVente)+'\n';
+    out.push(...couperTexte(l.nom, L));
+    out.push(...ligneGaucheDroite('  '+fmtQty(l.qte, l.unite)+' x '+fmt(l.prixVente), fmt(l.qte*l.prixVente), L));
   }
-  txt += '------------------------\n';
-  txt += t('recu_total')+': '+fmt(vente.total)+'\n';
-  txt += t('recu_paye')+': '+fmt(vente.montantPaye)+'\n';
+  out.push(trait);
+  out.push(...ligneGaucheDroite(t('recu_total'), fmt(vente.total), L));
+  const retour = montantRetourneVente(vente.id);
+  if(retour > 0) out.push(...ligneGaucheDroite(t('pill_retour'), '-'+fmt(retour), L));
+  out.push(...ligneGaucheDroite(t('recu_paye'), fmt(vente.montantPaye), L));
   const reste = soldeRestantVente(vente);
-  if(reste>0) txt += t('recu_reste')+': '+fmt(reste)+'\n';
+  if(reste > 0) out.push(...ligneGaucheDroite(t('recu_reste'), fmt(reste), L));
   if(client){
-    txt += '------------------------\n';
-    txt += t('solde_compte_client')+': '+fmt(client.solde||0)+'\n';
+    out.push(trait);
+    out.push(...ligneGaucheDroite(t('solde_compte_client'), fmt(client.solde||0), L));
   }
-  txt += '------------------------\n';
-  txt += t('merci_confiance')+'\n';
+  out.push(trait);
+  out.push(...centrerTexte(PARAMETRES.ticketPied || t('merci_confiance'), L));
+  return out.join('\n') + '\n';
+}
+function afficherRecuVente(vente){
+  const txt = texteRecuVente(vente);
   document.getElementById('recuTexte').textContent = txt;
   window._dernierRecu = txt;
   openModal('modalRecu');
@@ -2798,59 +2873,128 @@ async function supprimerAchat(){
 }
 
 /* ===================== IMPRESSION TICKET (ESC/POS Bluetooth + fallback RawBT) ===================== */
-function texteVersESCPOS(texte){
-  const encoder = new TextEncoder();
-  const init = new Uint8Array([0x1B, 0x40]);
-  const body = encoder.encode(texte + '\n\n\n');
-  const cut  = new Uint8Array([0x1D, 0x56, 0x42, 0x00]);
-  const out = new Uint8Array(init.length + body.length + cut.length);
-  out.set(init, 0); out.set(body, init.length); out.set(cut, init.length+body.length);
+/* P5-001 (= P0-010) : les imprimantes thermiques ne lisent pas l'UTF-8. Chaque montant contenait
+   une espace fine insécable (U+202F) et les claviers mobiles tapent l'apostrophe ’ : imprimées
+   comme des pavés noirs. Par défaut le ticket est converti en ASCII pur (é → e), ce que TOUTE
+   imprimante ESC/POS sait imprimer. Option : accents via une page de code (ESC t n). */
+const IMPRIMANTE_ASCII = {'\u2019':"'", '\u2018':"'", '\u02BC':"'", '\u00B4':"'", '\u201C':'"', '\u201D':'"', '\u00AB':'"', '\u00BB':'"',
+  '\u2013':'-', '\u2014':'-', '\u2212':'-', '\u2026':'...', '\u00A0':' ', '\u202F':' ', '\u2009':' ', '\u2007':' ', '\u2008':' ',
+  '\u20AC':'EUR', '\u0153':'oe', '\u0152':'OE', '\u00E6':'ae', '\u00C6':'AE', '\u00DF':'ss', '\u00D7':'x', '\u00B0':'o'};
+/* CP858 (= CP850 + €) : lettres françaises. CP1252 : identique au Latin-1 pour U+00A0..U+00FF. */
+const CP858 = {'Ç':0x80,'ü':0x81,'é':0x82,'â':0x83,'ä':0x84,'à':0x85,'ç':0x87,'ê':0x88,'ë':0x89,'è':0x8A,'ï':0x8B,'î':0x8C,
+  'É':0x90,'ô':0x93,'ö':0x94,'û':0x96,'ù':0x97,'Â':0xB6,'À':0xB7,'Ê':0xD2,'È':0xD4,'€':0xD5,'Î':0xD7,'Ô':0xE2,'Û':0xEA,'Ù':0xEB};
+const CP1252_EXTRA = {'€':0x80,'’':0x92,'‘':0x91,'“':0x93,'”':0x94,'–':0x96,'—':0x97,'…':0x85,'œ':0x9C,'Œ':0x8C};
+const PAGE_CODE_ESC_T = {cp1252:16, cp858:19};
+function versAscii(c){
+  if(IMPRIMANTE_ASCII[c]!=null) return IMPRIMANTE_ASCII[c];
+  const base = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return /^[\x20-\x7E]+$/.test(base) ? base : '?';
+}
+function texteImprimable(texte){
+  return String(texte||'').replace(/\r/g,'').replace(/[^\n\x20-\x7E]/g, versAscii);
+}
+function octetsImprimante(texte, encodage){
+  const out = [];
+  for(const c of String(texte||'').replace(/\r/g,'')){
+    const code = c.codePointAt(0);
+    if(c==='\n' || (code >= 0x20 && code <= 0x7E)){ out.push(code); continue; }
+    if(encodage==='cp858' && CP858[c]!=null){ out.push(CP858[c]); continue; }
+    if(encodage==='cp1252'){
+      if(CP1252_EXTRA[c]!=null){ out.push(CP1252_EXTRA[c]); continue; }
+      if(code >= 0xC0 && code <= 0xFF){ out.push(code); continue; }
+    }
+    for(const a of versAscii(c)) out.push(a.charCodeAt(0));
+  }
   return out;
 }
-async function imprimerESCPOSBluetooth(texte){
-  if(!('bluetooth' in navigator)){
-    throw new Error('Web Bluetooth non supporté sur ce navigateur');
-  }
-  const device = await navigator.bluetooth.requestDevice({
-    acceptAllDevices: true,
-    optionalServices: ['000018f0-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb']
-  });
-  const server = await device.gatt.connect();
+function texteVersESCPOS(texte, encodage){
+  encodage = encodage || PARAMETRES.ticketEncodage || 'ascii';
+  const init = [0x1B, 0x40];
+  const page = PAGE_CODE_ESC_T[encodage]!=null ? [0x1B, 0x74, PAGE_CODE_ESC_T[encodage]] : [];
+  const body = octetsImprimante(texte + '\n\n\n', encodage);
+  const cut  = [0x1D, 0x56, 0x42, 0x00];
+  return new Uint8Array([...init, ...page, ...body, ...cut]);
+}
+/* P5-002 : avec acceptAllDevices, Web Bluetooth ne montre QUE les services listés ici.
+   Services des imprimantes thermiques BLE courantes (MP-xxx, Xprinter, GOOJPRT, PeriPage…). */
+const SERVICES_IMPRIMANTE = ['000018f0-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000ff00-0000-1000-8000-00805f9b34fb', '0000fee7-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb',
+  '0000af30-0000-1000-8000-00805f9b34fb', '49535343-fe7d-4ae5-8fa9-9fafd205e455', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '0000ff12-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb'];
+/* P5-004 : l'imprimante choisie est gardée pour la session (plus de sélecteur à chaque ticket). */
+let imprimanteBLE = null;   // {device, ch}
+const pause = ms => new Promise(r=>setTimeout(r, ms));
+async function caracteristiqueImprimante(device){
+  const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
   const services = await server.getPrimaryServices();
   for(const service of services){
-    const chars = await service.getCharacteristics();
-    for(const ch of chars){
-      if(ch.properties.write || ch.properties.writeWithoutResponse){
-        const data = texteVersESCPOS(texte);
-        for(let i=0;i<data.length;i+=180){
-          await ch.writeValueWithoutResponse(data.slice(i,i+180));
-        }
-        return true;
-      }
-    }
+    let chars = [];
+    try{ chars = await service.getCharacteristics(); }catch(e){ continue; }
+    for(const ch of chars) if(ch.properties.writeWithoutResponse || ch.properties.write) return ch;
   }
-  throw new Error('Aucune caractéristique BLE inscriptible trouvée');
+  throw new Error('no-writable-characteristic');
 }
-async function imprimerRawBT(){
-  const texte = window._dernierRecu || document.getElementById('recuTexte').textContent;
-  if(!texte){ toast(t('err_rien_imprimer')); return; }
+/* P5-003 : le mode d'écriture suit ce que la caractéristique accepte ; si un bloc est refusé,
+   on repasse en blocs de 20 octets (MTU BLE par défaut) avec une courte pause. */
+async function envoyerBLE(ch, data){
+  const sansReponse = !!ch.properties.writeWithoutResponse;
+  const ecrire = (b)=> sansReponse ? ch.writeValueWithoutResponse(b) : ch.writeValueWithResponse(b);
+  let taille = 180;
+  for(let i=0; i<data.length; ){
+    const bloc = data.slice(i, i+taille);
+    try{ await ecrire(bloc); i += bloc.length; if(sansReponse) await pause(taille > 20 ? 15 : 8); }
+    catch(e){ if(taille > 20){ taille = 20; await pause(50); continue; } throw e; }
+  }
+}
+async function imprimerESCPOSBluetooth(texte){
+  if(!('bluetooth' in navigator)) throw new Error('no-web-bluetooth');
+  const data = texteVersESCPOS(texte);
+  if(imprimanteBLE){
+    try{
+      if(!imprimanteBLE.device.gatt.connected) imprimanteBLE.ch = await caracteristiqueImprimante(imprimanteBLE.device);
+      await envoyerBLE(imprimanteBLE.ch, data);
+      return true;
+    }catch(e){ console.error(e); imprimanteBLE = null; }
+  }
+  const device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: SERVICES_IMPRIMANTE});
+  const ch = await caracteristiqueImprimante(device);
+  imprimanteBLE = {device, ch};
+  await envoyerBLE(ch, data);
+  return true;
+}
+const estAndroid = () => /Android/i.test(navigator.userAgent || '');
+async function imprimerTexte(texte){
+  if(!texte){ toast(t('err_rien_imprimer')); return false; }
   try{
-    toast(t('info_recherche_imprimante'));
+    if(!imprimanteBLE) toast(t('info_recherche_imprimante'));
     await imprimerESCPOSBluetooth(texte);
     toast(t('toast_ticket_envoye'));
-    return;
+    return true;
   }catch(e){
+    if(e && e.name==='NotFoundError'){ toast(t('impression_annulee')); return false; }   // sélecteur fermé
+    console.error(e);
+    if(!estAndroid()){ toast(t('err_impression_bt')); return false; }
+    // Repli Android : l'appli RawBT reçoit le texte déjà nettoyé.
     const intentUrl = 'intent:#Intent;action=android.intent.action.SEND;' +
       'type=text/plain;package=ru.a402d.rawbtprinter;' +
-      'S.android.intent.extra.TEXT=' + encodeURIComponent(texte) + ';end';
+      'S.android.intent.extra.TEXT=' + encodeURIComponent(texteImprimable(texte)) + ';end';
     try{
       window.location.href = intentUrl;
       setTimeout(()=>{ toast(t('err_rawbt_fallback')); }, 1200);
-    }catch(e2){
-      toast(t('err_impression')+e2.message);
-    }
+    }catch(e2){ toast(t('err_impression')+e2.message); }
+    return false;
   }
 }
+async function imprimerRawBT(){
+  return imprimerTexte(window._dernierRecu || document.getElementById('recuTexte').textContent);
+}
+function texteTestImpression(){
+  const L = largeurTicket();
+  return [...centrerTexte(PARAMETRES.boutiqueNom || 'TAJER', L), '-'.repeat(L), t('test_impression_ligne'),
+    'é è ê à ç ù û ô î - l’article « 12 345,50 »', ...ligneGaucheDroite(t('recu_total'), fmt(12345.5), L), '-'.repeat(L),
+    '1234567890'.repeat(5).slice(0, L)].join('\n') + '\n';
+}
+async function imprimerTest(){ return imprimerTexte(texteTestImpression()); }
 async function partagerRecu(){
   const texte = window._dernierRecu || document.getElementById('recuTexte').textContent;
   if(navigator.share){
@@ -3317,53 +3461,74 @@ async function validerAchat(){
 }
 
 /* ===================== HISTORIQUE ===================== */
+/* P8-001 : l'historique n'est dessiné QUE si son onglet est visible (sinon marqué « à refaire »),
+   et par pages de HIST_PAGE lignes. Avant : chaque démarrage et chaque opération dessinaient
+   toutes les ventes (60 000 ventes → 360 000 éléments, 32 s au démarrage sur un téléphone). */
+const HIST_PAGE = 50;
 let histTab = 'ventes';
+let histLimite = HIST_PAGE;
+let histAFaire = true;
+let histRechercheTimer = null;
 function switchHistTab(tab){
   histTab = tab;
+  histLimite = HIST_PAGE;
   document.getElementById('histTabVentes').classList.toggle('active', tab==='ventes');
   document.getElementById('histTabAchats').classList.toggle('active', tab==='achats');
-  renderHistorique();
+  renderHistorique(true);
 }
-function renderHistorique(){
+function historiqueVisible(){
+  const v = document.getElementById('view-historique');
+  return !!(v && v.classList.contains('active'));
+}
+function rechercheHistoriqueInput(){
+  clearTimeout(histRechercheTimer);
+  histRechercheTimer = setTimeout(()=>{ histLimite = HIST_PAGE; renderHistorique(true); }, 200);
+}
+function historiquePlus(){
+  histLimite += HIST_PAGE;
+  renderHistorique(true);
+}
+/* Trie du plus récent au plus ancien sans recréer un Date par comparaison. */
+function triesRecents(list){
+  return list.map(d=>[Date.parse(d.date)||0, d]).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
+}
+function renderHistorique(force){
+  if(!force && !historiqueVisible()){ histAFaire = true; return; }
+  histAFaire = false;
   const card = document.getElementById('historiqueListCard');
   const q = (document.getElementById('historiqueSearch').value||'').toLowerCase().trim();
-  if(histTab==='ventes'){
-    let list = VENTES.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
-    if(q){
-      list = list.filter(v=>{
-        const c = CLIENTS.find(x=>x.id===v.clientId);
-        return v.numero.toLowerCase().includes(q) || (c && c.nom.toLowerCase().includes(q));
-      });
-    }
-    card.innerHTML = list.length ? list.map(v=>{
-      const c = CLIENTS.find(x=>x.id===v.clientId);
-      const retours = RETOURS_VENTE.filter(r=>r.venteId===v.id);
-      const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
-      const st = statutPaiement(v, montantRetour);
-      return `<div class="list-item" onclick="openVenteDetail('${v.id}')" style="cursor:pointer;">
-        <div><div class="name">${esc(v.numero)} ${c?'· '+esc(c.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(v.date)}</div></div>
-        <div class="amount">${fmtH(v.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
-      </div>`;
-    }).join('') : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>' : '<div class="empty">'+t('empty_ventes_hist')+'</div>');
-  } else {
-    let list = ACHATS.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
-    if(q){
-      list = list.filter(a=>{
-        const f = FOURNISSEURS.find(x=>x.id===a.fournisseurId);
-        return a.numero.toLowerCase().includes(q) || (f && f.nom.toLowerCase().includes(q));
-      });
-    }
-    card.innerHTML = list.length ? list.map(a=>{
-      const f = FOURNISSEURS.find(x=>x.id===a.fournisseurId);
-      const retours = RETOURS_ACHAT.filter(r=>r.achatId===a.id);
-      const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
-      const st = statutPaiement(a, montantRetour);
-      return `<div class="list-item" onclick="openAchatDetail('${a.id}')" style="cursor:pointer;">
-        <div><div class="name">${esc(a.numero)} ${f?'· '+esc(f.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(a.date)}</div></div>
-        <div class="amount">${fmtH(a.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
-      </div>`;
-    }).join('') : '<div class="empty">'+t('empty_achats_hist')+'</div>';
+  const ventes = histTab==='ventes';
+  const docs = ventes ? VENTES : ACHATS;
+  const tiers = new Map((ventes ? CLIENTS : FOURNISSEURS).map(x=>[x.id, x]));
+  const cleTiers = ventes ? 'clientId' : 'fournisseurId';
+  const retours = new Map();
+  for(const r of (ventes ? RETOURS_VENTE : RETOURS_ACHAT)){
+    const k = ventes ? r.venteId : r.achatId;
+    retours.set(k, (retours.get(k)||0) + (r.montant||0));
   }
+  let list = docs;
+  if(q){
+    list = list.filter(d=>{
+      const x = tiers.get(d[cleTiers]);
+      return String(d.numero||'').toLowerCase().includes(q) || (x && String(x.nom||'').toLowerCase().includes(q));
+    });
+  }
+  list = triesRecents(list);
+  const ouvrir = ventes ? 'openVenteDetail' : 'openAchatDetail';
+  const lignes = list.slice(0, histLimite).map(d=>{
+    const x = tiers.get(d[cleTiers]);
+    const montantRetour = retours.get(d.id)||0;
+    const st = statutPaiement(d, montantRetour);
+    return `<div class="list-item" onclick="${ouvrir}('${d.id}')" style="cursor:pointer;">
+        <div><div class="name">${esc(d.numero)} ${x?'· '+esc(x.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(d.date)}</div></div>
+        <div class="amount">${fmtH(d.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
+      </div>`;
+  }).join('');
+  const reste = list.length - Math.min(list.length, histLimite);
+  const plus = reste > 0
+    ? `<button type="button" class="btn outline block" id="btnHistoriquePlus" style="margin-top:8px;" onclick="historiquePlus()">${t('afficher_plus')} (${reste})</button>` : '';
+  card.innerHTML = list.length ? lignes + plus
+    : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>' : '<div class="empty">'+t(ventes ? 'empty_ventes_hist' : 'empty_achats_hist')+'</div>');
 }
 
 /* ===================== CAISSE ===================== */
@@ -3567,7 +3732,10 @@ const PARAMETRES_IMPORT = {
   vibration: v => typeof v==='boolean', multiVendeur: v => typeof v==='boolean',
   theme: v => ['clair','sombre','auto'].includes(v), devise: v => typeof v==='string' && v.length <= 12,
   seuilDefaut: v => num(v) && v >= 0, langue: v => v==='fr' || v==='en',
-  versionDonnees: v => Number.isInteger(v) && v >= 3 && v <= VERSION_DONNEES
+  versionDonnees: v => Number.isInteger(v) && v >= 3 && v <= VERSION_DONNEES,
+  boutiqueNom: v => typeof v==='string' && v.length <= 40, boutiqueAdresse: v => typeof v==='string' && v.length <= 80,
+  boutiqueTel: v => typeof v==='string' && v.length <= 40, ticketPied: v => typeof v==='string' && v.length <= 80,
+  ticketLargeur: v => v===32 || v===48, ticketEncodage: v => ['ascii','cp858','cp1252'].includes(v)
 };
 function parametresImportes(p){
   const out = {};
@@ -4262,9 +4430,9 @@ async function init(){
   try{ await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
   await chargerLangue(PARAMETRES.langue || 'fr');
   document.documentElement.lang = PARAMETRES.langue || 'fr';
+  // applyTranslations dessine déjà sélecteurs, bilan, graphique et widgets (P8-001 : pas deux fois).
   rendreSansBloquer([
-    applyTranslations, remplirSelectProduits, remplirSelectFournisseurs, remplirSelectVendeurs,
-    resetPaiementVente, tickClock, renderBilan, renderVentesChart, renderHomeWidgets, appliquerVisibiliteVendeur,
+    applyTranslations, resetPaiementVente, tickClock, appliquerVisibiliteVendeur,
     ()=>{ document.getElementById('venteDateHeure').value = auMaintenantLocal(); }
   ]);
 

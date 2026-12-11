@@ -408,5 +408,21 @@
   "sauvegarde_jamais": "jamais",
   "err_fournisseur_requis_credit": "Choisis un fournisseur : un achat qui n'est pas payé en entier doit être rattaché à un fournisseur.",
   "avis_fonds_caisse": "Nouveau : le solde de caisse inclut maintenant l'ancien fonds (argent déjà dans la caisse au départ), pour correspondre au tiroir. Ancien fonds :",
-  "compris": "Compris"
+  "compris": "Compris",
+  "afficher_plus": "Afficher plus",
+  "ticket_titre": "Ticket de caisse",
+  "boutique_nom": "Nom de la boutique",
+  "boutique_adresse": "Adresse",
+  "boutique_tel": "Téléphone",
+  "ticket_pied": "Message en bas du ticket",
+  "ticket_largeur": "Papier",
+  "ticket_encodage": "Caractères",
+  "encodage_ascii": "Sans accents (sûr)",
+  "encodage_cp858": "Accents (page 19)",
+  "encodage_cp1252": "Accents (page 16)",
+  "ticket_encodage_desc": "Si les accents sortent mal, garde « Sans accents ».",
+  "test_impression": "🖨️ Imprimer un test",
+  "test_impression_ligne": "Test d’impression TAJER",
+  "impression_annulee": "Impression annulée",
+  "err_impression_bt": "Impression Bluetooth impossible sur cet appareil. Utilise « Partager »."
 }
