@@ -164,7 +164,7 @@
   "toast_parametres_enregistres": "Paramètres enregistrés ✓",
   "toast_donnees_restaurees": "Données restaurées ✓",
   "toast_sauvegarde_exportee": "Sauvegarde exportée ✓",
-  "ancien_fonds_info": "ℹ️ Ce montant sera ajouté au fonds de roulement uniquement — il n'affectera pas le solde de caisse actuel, puisqu'il représente de l'argent déjà existant avant l'utilisation de l'app.",
+  "ancien_fonds_info": "ℹ️ Argent déjà présent dans la caisse avant d'utiliser l'app : il compte dans le solde de caisse et dans le fonds de roulement.",
   "err_date_future": "Impossible de choisir une date future",
   "err_nom_vendeur": "Indique le nom du vendeur",
   "err_nom_produit": "Indique le nom du produit",
@@ -405,5 +405,8 @@
   "stockage_protege": "stockage protégé",
   "stockage_statut_non": "stockage non protégé",
   "sauvegarde_derniere": "Dernière sauvegarde :",
-  "sauvegarde_jamais": "jamais"
+  "sauvegarde_jamais": "jamais",
+  "err_fournisseur_requis_credit": "Choisis un fournisseur : un achat qui n'est pas payé en entier doit être rattaché à un fournisseur.",
+  "avis_fonds_caisse": "Nouveau : le solde de caisse inclut maintenant l'ancien fonds (argent déjà dans la caisse au départ), pour correspondre au tiroir. Ancien fonds :",
+  "compris": "Compris"
 }

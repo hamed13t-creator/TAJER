@@ -757,7 +757,7 @@
     <input type="number" id="mvtMontant" min="0" step="any" inputmode="decimal">
     <label class="field" data-i18n="motif">Motif</label>
     <input type="text" id="mvtMotif" placeholder="Ex: Retrait personnel, apport...">
-    <div class="meta" id="mvtSoldeInitialInfo" data-i18n="ancien_fonds_info" style="display:none; margin-top:6px;">ℹ️ Ce montant sera ajouté au fonds de roulement uniquement — il n'affectera pas le solde de caisse actuel, puisqu'il représente de l'argent déjà existant avant l'utilisation de l'app.</div>
+    <div class="meta" id="mvtSoldeInitialInfo" data-i18n="ancien_fonds_info" style="display:none; margin-top:6px;">ℹ️ Argent déjà présent dans la caisse avant d'utiliser l'app : il compte dans le solde de caisse et dans le fonds de roulement.</div>
     <button class="btn amber block" id="btnEnregistrerMouvement" style="margin-top:14px;" data-i18n="enregistrer" onclick="enregistrerMouvement()">Enregistrer</button>
   </div>
 </div>
@@ -1028,6 +1028,13 @@
   <div class="row" style="margin-top:8px; justify-content:flex-start;">
     <button class="btn amber sm" data-i18n="exporter" onclick="exporterDonnees()">⬇️ Exporter (JSON)</button>
     <button class="btn outline sm" data-i18n="plus_tard" onclick="reporterRappelSauvegarde()">Plus tard</button>
+  </div>
+</div>
+
+<div class="mode-secours rappel" id="avisFondsCaisse" role="status">
+  <div class="meta">💰 <span id="avisFondsCaisseTexte"></span></div>
+  <div class="row" style="margin-top:8px; justify-content:flex-start;">
+    <button class="btn amber sm" data-i18n="compris" onclick="fermerAvisFondsCaisse()">Compris</button>
   </div>
 </div>
 
@@ -1314,8 +1321,9 @@ function imputerDette(b, K, x, montant, exclureDocId){
 /* Moteur de paiement (A3) : ciblé sur un document, ou ancienne dette d'abord puis FIFO (D4).
    Montant borné au reste dû. Le mouvement de caisse garde la répartition exacte (C1). */
 function planPaiement(K, tiersId, montantSaisi, docIdCible){
-  const x = K.tiers().find(y=>y.id===tiersId);
-  if(!x) return {err:'err_montant'};
+  // P2-002 : un document sans tiers (achat sans fournisseur, tiers supprimé) reste payable s'il est ciblé.
+  const x = tiersId ? K.tiers().find(y=>y.id===tiersId) : null;
+  if(!x && !docIdCible) return {err:'err_montant'};
   let montant = parseFloat(montantSaisi);
   if(!(montant > 0)) return {err:'err_montant'};
   const b = brouillon();
@@ -1332,9 +1340,9 @@ function planPaiement(K, tiersId, montantSaisi, docIdCible){
     if(!(montant > 0)) return {err:'err_montant'};
     ({touches, repartition, initial} = imputerDette(b, K, x, montant, null));
   }
-  b.get(K.tiersStore, x).solde = Math.max(0, (x.solde||0) - montant);
-  const motif = t(K.motifPaiement)+' - '+x.nom+(touches.length ? ' ('+touches.join(', ')+')' : '');
-  const lien = {type:K.lienTiers, id:x.id, [K.lienListe]:touches, repartition};
+  if(x) b.get(K.tiersStore, x).solde = Math.max(0, (x.solde||0) - montant);
+  const motif = t(K.motifPaiement)+(x ? ' - '+x.nom : '')+(touches.length ? ' ('+touches.join(', ')+')' : '');
+  const lien = {type:K.lienTiers, id:x ? x.id : null, [K.lienListe]:touches, repartition};
   if(initial > 0) lien.initial = initial;
   b.ajouter('caisse', {id:uid(), date:nowISO(), type:K.sensCaisse, montant, motif, lien});
   return {plan:b.plan(), montant};
@@ -1984,14 +1992,16 @@ function remplirSelectVendeurs(){
   sel.innerHTML = '<option value="">'+t('opt_choisir')+'</option>' + actifs.map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('');
   if(dernierVendeurUtilise && actifs.some(v=>v.id===dernierVendeurUtilise)) sel.value = dernierVendeurUtilise;
 }
+/* P2-005 : chiffre d'affaires NET (après retours), le même partout : Bilan, graphique, classement. */
+const venteNette = v => (v.total||0) - montantRetourneVente(v.id);
 function caParVendeur(debut, fin){
   const totaux = {};
   VENTES.forEach(v=>{
     const d = new Date(v.date);
-    if(d < debut || d > fin) return;
+    if(d < debut || d >= fin) return;
     const key = v.vendeurId || '_sans';
     if(!totaux[key]) totaux[key] = {total:0, nb:0};
-    totaux[key].total += v.total;
+    totaux[key].total += venteNette(v);
     totaux[key].nb += 1;
   });
   return totaux;
@@ -2399,11 +2409,17 @@ async function validerVente(){
         if(!l.produitId) continue;
         deltaQteParProduit[l.produitId] = (deltaQteParProduit[l.produitId]||0) + l.qte;
       }
+      // P2-003 : le stock a pu baisser depuis l'ajout au panier → contrôle au moment d'enregistrer.
+      for(const pid of Object.keys(deltaQteParProduit)){
+        const p = PRODUITS.find(x=>x.id===pid);
+        const ligne = panierVente.find(l=>l.produitId===pid);
+        if(!p){ toast(t('err_choisir_produit')+' : '+(ligne ? ligne.nom : '')); return; }
+        if((p.stock||0) - deltaQteParProduit[pid] < -EPS){ toast(p.nom+' — '+t('err_stock_insuffisant')+fmtQty(p.stock||0, p.unite)+')'); return; }
+      }
       const produitsAMaj = Object.keys(deltaQteParProduit).map(pid=>{
         const p = PRODUITS.find(x=>x.id===pid);
-        if(!p) return null;
         return Object.assign({}, p, {stock:(p.stock||0)-deltaQteParProduit[pid]});
-      }).filter(Boolean);
+      });
 
       const reste = total - montantPaye;
       const c = CLIENTS.find(x=>x.id===clientId);
@@ -2634,7 +2650,7 @@ async function ajouterProduitAVente(){
 async function payerVenteDepuisHistorique(){
   const v = VENTES.find(x=>x.id===window._currentVenteId);
   await executerOperation(document.getElementById('btnPayerVente'),
-    ()=> (v && v.clientId) ? planPaiement(DOC.vente, v.clientId, document.getElementById('vdMontantPaiement').value, v.id) : {err:'err_montant'},
+    ()=> v ? planPaiement(DOC.vente, v.clientId || null, document.getElementById('vdMontantPaiement').value, v.id) : {err:'err_montant'},
     ()=>{ renderVenteDetailContent(v);
       renderHistorique(); renderClients(); renderHomeWidgets(); renderBilan();
       confirmerAnimation(); toast(t('toast_paiement_encaisse')); });
@@ -2759,7 +2775,7 @@ async function ajouterProduitAAchat(){
 async function payerAchatDepuisHistorique(){
   const a = ACHATS.find(x=>x.id===window._currentAchatId);
   await executerOperation(document.getElementById('btnPayerAchat'),
-    ()=> (a && a.fournisseurId) ? planPaiement(DOC.achat, a.fournisseurId, document.getElementById('adMontantPaiement').value, a.id) : {err:'err_montant'},
+    ()=> a ? planPaiement(DOC.achat, a.fournisseurId || null, document.getElementById('adMontantPaiement').value, a.id) : {err:'err_montant'},
     ()=>{ renderAchatDetailContent(a);
       renderHistorique(); renderFournisseurs(); renderHomeWidgets(); renderBilan();
       toast(t('toast_paiement_effectue')); });
@@ -3238,6 +3254,12 @@ async function validerAchat(){
       let montantPaye = parseFloat(document.getElementById('achatMontantPaye').value);
       if(isNaN(montantPaye)) montantPaye=0;
       montantPaye = Math.min(Math.max(0,montantPaye), total);
+      // P2-002 : un reste à payer doit appartenir à un fournisseur, sinon cette dette n'apparaît nulle part.
+      if(!fournisseurId && total - montantPaye > TOL){
+        toast(t('err_fournisseur_requis_credit'));
+        const sel = document.getElementById('achatFournisseur'); if(sel && sel.focus) sel.focus();
+        return;
+      }
 
       const achat = {id:uid(), date:nowISO(), fournisseurId, items:panierAchat.slice(), total, montantPaye, numero:'A-'+Date.now().toString().slice(-8)};
 
@@ -3395,8 +3417,22 @@ function totalFondsRoulementAjoute(){
 function totalFondsRoulementRetire(){
   return CAISSE.filter(m=>m.categorie==='fonds_roulement_retrait').reduce((s,m)=>s+m.montant,0);
 }
+/* D5 (11/12/2026) : l'ancien fonds (argent déjà dans la caisse au départ) COMPTE dans le solde :
+   solde = fonds de départ + Σ entrées − Σ sorties = ce qu'il y a physiquement dans le tiroir. */
 function soldeCaisseActuel(){
-  return CAISSE.filter(m=>m.categorie!=='solde_initial').reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0);
+  return CAISSE.reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0);
+}
+function verifierAvisFondsCaisse(){
+  const el = document.getElementById('avisFondsCaisse');
+  if(!el) return;
+  const fonds = CAISSE.filter(m=>m.categorie==='solde_initial').reduce((s,m)=>s+m.montant, 0);
+  if(!(fonds > 0) || PARAMETRES.avisFondsCaisseVu || !ecritureAutorisee){ el.classList.remove('show'); return; }
+  document.getElementById('avisFondsCaisseTexte').textContent = t('avis_fonds_caisse')+' '+fmt(fonds)+'.';
+  el.classList.add('show');
+}
+async function fermerAvisFondsCaisse(){
+  document.getElementById('avisFondsCaisse').classList.remove('show');
+  try{ await sauverParametres({avisFondsCaisseVu:true}); }catch(e){ console.error(e); }
 }
 let historiqueCaisseOuvert = false;
 function toggleHistoriqueCaisse(){
@@ -3606,7 +3642,7 @@ async function importerDonnees(evt){
   const params = parametresImportes(data.parametres);
   const nouveauxParams = Object.assign({}, data.parametres ? Object.assign({}, PARAMETRES_DEFAUT, params) : PARAMETRES,
     {id:'parametres', versionDonnees: params.versionDonnees || 3});
-  if(PARAMETRES.derniereSauvegarde) nouveauxParams.derniereSauvegarde = PARAMETRES.derniereSauvegarde;
+  for(const k of ['derniereSauvegarde','avisFondsCaisseVu']) if(PARAMETRES[k]) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
   let ecrit = false;
   await exclusif(async ()=>{
     try{
@@ -3667,18 +3703,19 @@ function debutPeriode(p){
   }
   return new Date(0);
 }
+/* P2-006 : fin EXCLUSIVE = minuit (local) du lendemain du jour choisi ; sinon « maintenant » inclus. */
 function finPeriode(p){
   if(p==='perso'){
     const v = document.getElementById('persoDateFin').value;
-    return v ? new Date(v+'T23:59:59') : new Date();
+    if(v){ const f = new Date(v+'T00:00:00'); f.setDate(f.getDate()+1); return f; }
   }
-  return new Date();
+  return new Date(Date.now() + 1);
 }
 function renderBilan(){
   const debut = debutPeriode(periodeActuelle);
   const fin = finPeriode(periodeActuelle);
-  const ventesPeriode = VENTES.filter(v=> { const d=new Date(v.date); return d >= debut && d <= fin; });
-  const totalVentes = ventesPeriode.reduce((s,v)=> s + (v.total - montantRetourneVente(v.id)), 0);
+  const ventesPeriode = VENTES.filter(v=> { const d=new Date(v.date); return d >= debut && d < fin; });
+  const totalVentes = ventesPeriode.reduce((s,v)=> s + venteNette(v), 0);
   const benefice = ventesPeriode.reduce((s,v)=> s + v.items.filter(l=>l.produitId).reduce((ss,l)=> ss + (l.prixVente - (l.prixAchat||0))*(l.qte - (l.qteRetournee||0)), 0), 0);
   const totalCredits = CLIENTS.reduce((s,c)=>s+(c.solde||0),0);
 
@@ -3741,7 +3778,7 @@ function calculerDonneesGraph(mode){
       const finJour = new Date(jour); finJour.setHours(23,59,59,999);
       const ventesJour = VENTES.filter(v=>{ const d=new Date(v.date); return d>=jour && d<=finJour; });
       labels.push(jour.toLocaleDateString((PARAMETRES.langue==='en')?'en-US':'fr-FR',{weekday:'short'}));
-      values.push(ventesJour.reduce((s,v)=>s+v.total,0));
+      values.push(ventesJour.reduce((s,v)=>s+venteNette(v),0));
       counts.push(ventesJour.length);
     }
   } else {
@@ -3756,7 +3793,7 @@ function calculerDonneesGraph(mode){
       const fin = new Date(now.getFullYear(), now.getMonth(), jourFin, 23,59,59,999);
       const ventesTranche = VENTES.filter(v=>{ const d=new Date(v.date); return d>=debut && d<=fin; });
       labels.push('S'+(s+1));
-      values.push(ventesTranche.reduce((s2,v)=>s2+v.total,0));
+      values.push(ventesTranche.reduce((s2,v)=>s2+venteNette(v),0));
       counts.push(ventesTranche.length);
     }
   }
@@ -4232,6 +4269,7 @@ async function init(){
   ]);
 
   plateformeInit();
+  try{ verifierAvisFondsCaisse(); }catch(e){ console.error(e); }
   (window.requestIdleCallback || (f=>setTimeout(f, 1500)))(()=>{ try{ majBadgeIntegrite(verifierIntegrite()); }catch(e){ console.error(e); } });
 
   masquerChargement();

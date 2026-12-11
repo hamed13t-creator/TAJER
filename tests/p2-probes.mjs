@@ -14,9 +14,10 @@ const txt = (d, id) => d.getElementById(id).textContent;
   G(w, "switchView('achats'); switchAchatsTab('nouvel')");
   const a = await acheter(w, d, null, [{ p: P, q: 10, pu: 10 }], 40);
   G(w, 'renderBilan()');
-  out.A_purchaseNoSupplier = { total: a.total, paid: a.montantPaye, unpaid: a.total - a.montantPaye, fournisseurId: a.fournisseurId,
+  if (!a) { out.A_purchaseNoSupplier = { refused: true, toast: d.getElementById('toast').textContent }; r.close(); }
+  else out.A_purchaseNoSupplier = { total: a.total, paid: a.montantPaye, unpaid: a.total - a.montantPaye, fournisseurId: a.fournisseurId,
     appearsIn: { sumSupplierBalances: G(w, 'FOURNISSEURS.reduce((s,f)=>s+(f.solde||0),0)'), integrity: G(w, 'verifierIntegrite().map(x=>x.code)'), payable: G(w, `planPaiement(DOC.achat, null, 10, '${a.id}').err || 'ok'`) } };
-  r.close();
+  if (a) r.close();
 }
 // B. cash sale paid more than the total (customer hands 200 for 150)
 {

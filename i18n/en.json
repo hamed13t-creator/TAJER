@@ -164,7 +164,7 @@
   "toast_parametres_enregistres": "Settings saved ✓",
   "toast_donnees_restaurees": "Data restored ✓",
   "toast_sauvegarde_exportee": "Backup exported ✓",
-  "ancien_fonds_info": "ℹ️ This amount will be added to working capital only — it won't affect the current cash balance, since it represents money that already existed before using the app.",
+  "ancien_fonds_info": "ℹ️ Money already in the cash drawer before using the app: it counts in the cash balance and in working capital.",
   "err_date_future": "Cannot choose a future date",
   "err_nom_vendeur": "Enter the seller's name",
   "err_nom_produit": "Enter the product name",
@@ -405,5 +405,8 @@
   "stockage_protege": "storage protected",
   "stockage_statut_non": "storage not protected",
   "sauvegarde_derniere": "Last backup:",
-  "sauvegarde_jamais": "never"
+  "sauvegarde_jamais": "never",
+  "err_fournisseur_requis_credit": "Choose a supplier: a purchase that is not fully paid must belong to a supplier.",
+  "avis_fonds_caisse": "New: the cash balance now includes the opening cash (money already in the drawer at the start), so it matches the drawer. Opening cash:",
+  "compris": "Got it"
 }
