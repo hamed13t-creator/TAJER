@@ -274,6 +274,17 @@
   .mode-secours .meta{ color:var(--text); font-weight:700; }
   .mode-secours.rappel{ border-color:var(--amber); }
   @media (prefers-reduced-motion: reduce){ *,*::before,*::after{ animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
+  /* P7-002 / P7-003 (audit) : cibles tactiles d'au moins 44 px et textes d'au moins 12 px. */
+  .theme-toggle{width:44px; height:44px;}
+  .segmented button{min-height:44px;}
+  .chip-toggle button{min-height:40px; font-size:12.5px;}
+  .btn.sm{min-height:40px;}
+  input,select{min-height:44px;}
+  .pill{font-size:12px;}
+  nav.tabs button{font-size:12px;}
+  .stat .l{font-size:12px;}
+  header .sub{font-size:12px;}
+  label.field{font-size:12px;}
 </style>
 </head>
 <body>
@@ -506,7 +517,7 @@
       <button id="histTabVentes" class="active" data-i18n="ventes" onclick="switchHistTab('ventes')">Ventes</button>
       <button id="histTabAchats" data-i18n="achats" onclick="switchHistTab('achats')">Achats</button>
     </div>
-    <div class="card search-box"><input type="text" id="historiqueSearch" data-i18n-ph="rechercher_historique" placeholder="Rechercher un numéro, client, fournisseur..." oninput="renderHistorique()"></div>
+    <div class="card search-box"><input type="text" id="historiqueSearch" data-i18n-ph="rechercher_historique" placeholder="Rechercher un numéro, client, fournisseur..." oninput="rechercheHistoriqueInput()"></div>
     <div class="card" id="historiqueListCard"></div>
   </section>
 
@@ -575,6 +586,17 @@
       </div>
       <input type="file" id="importFile" accept="application/json" style="display:none;" onchange="importerDonnees(event)">
       <div class="meta" id="etatSauvegarde" style="margin-top:10px;"></div>
+      <div class="row" style="margin-top:12px;">
+        <div>
+          <div class="name" style="font-size:13.5px;" data-i18n="sauvegarde_auto">Sauvegarde automatique</div>
+          <div class="meta" id="sauvegardeAutoInfo"></div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="paramSauvegardeAuto" onchange="basculerSauvegardeAuto(this.checked)">
+          <span class="switch-slider"></span>
+        </label>
+      </div>
+      <button type="button" class="btn outline block" id="btnAutoriserDossier" style="margin-top:10px; display:none;" data-i18n="autoriser_dossier" onclick="autoriserDossierSauvegarde()">📂 Autoriser l'accès au dossier</button>
     </div>
 
     <h2 class="title" style="margin-top:16px;" data-i18n="integrite_titre">Intégrité des données</h2>
@@ -640,6 +662,10 @@
     <input type="text" id="pUniteAutre" data-i18n-ph="unite_autre_placeholder" placeholder="Précise l'unité" style="display:none; margin-top:8px;">
     <button class="btn amber block" id="btnEnregistrerProduit" style="margin-top:14px;" data-i18n="enregistrer" onclick="enregistrerProduit()">Enregistrer</button>
     <button class="btn red block" id="btnSupprimerProduit" style="margin-top:8px; display:none;" data-i18n="supprimer_produit" onclick="supprimerProduit()">🗑️ Supprimer ce produit</button>
+    <div id="historiqueStockWrap" style="display:none; margin-top:12px;">
+      <button type="button" class="btn outline block" onclick="basculerHistoriqueStock()"><span data-i18n="historique_stock">📦 Historique du stock</span> <span id="historiqueStockToggle">▾</span></button>
+      <div id="historiqueStockListe" style="display:none; margin-top:8px;"></div>
+    </div>
   </div>
 </div>
 
@@ -757,7 +783,7 @@
     <input type="number" id="mvtMontant" min="0" step="any" inputmode="decimal">
     <label class="field" data-i18n="motif">Motif</label>
     <input type="text" id="mvtMotif" placeholder="Ex: Retrait personnel, apport...">
-    <div class="meta" id="mvtSoldeInitialInfo" data-i18n="ancien_fonds_info" style="display:none; margin-top:6px;">ℹ️ Ce montant sera ajouté au fonds de roulement uniquement — il n'affectera pas le solde de caisse actuel, puisqu'il représente de l'argent déjà existant avant l'utilisation de l'app.</div>
+    <div class="meta" id="mvtSoldeInitialInfo" data-i18n="ancien_fonds_info" style="display:none; margin-top:6px;">ℹ️ Argent déjà présent dans la caisse avant d'utiliser l'app : il compte dans le solde de caisse et dans le fonds de roulement.</div>
     <button class="btn amber block" id="btnEnregistrerMouvement" style="margin-top:14px;" data-i18n="enregistrer" onclick="enregistrerMouvement()">Enregistrer</button>
   </div>
 </div>
@@ -992,6 +1018,37 @@
       <input type="text" id="paramDevise" placeholder="Ex: DH, DA, FCFA, €" oninput="majParametre('devise', this.value)">
     </div>
 
+    <div class="card">
+      <div class="name" style="font-size:13.5px;" data-i18n="ticket_titre">Ticket de caisse</div>
+      <label class="field" data-i18n="boutique_nom">Nom de la boutique</label>
+      <input type="text" id="paramBoutiqueNom" maxlength="40" oninput="majParametre('boutiqueNom', this.value)">
+      <label class="field" data-i18n="boutique_adresse">Adresse</label>
+      <input type="text" id="paramBoutiqueAdresse" maxlength="80" oninput="majParametre('boutiqueAdresse', this.value)">
+      <label class="field" data-i18n="boutique_tel">Téléphone</label>
+      <input type="text" id="paramBoutiqueTel" maxlength="40" inputmode="tel" oninput="majParametre('boutiqueTel', this.value)">
+      <label class="field" data-i18n="ticket_pied">Message en bas du ticket</label>
+      <input type="text" id="paramTicketPied" maxlength="80" oninput="majParametre('ticketPied', this.value)">
+      <div class="grid2">
+        <div>
+          <label class="field" data-i18n="ticket_largeur">Papier</label>
+          <select id="paramTicketLargeur" onchange="majParametre('ticketLargeur', this.value==='48' ? 48 : 32)">
+            <option value="32">58 mm</option>
+            <option value="48">80 mm</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" data-i18n="ticket_encodage">Caractères</label>
+          <select id="paramTicketEncodage" onchange="majParametre('ticketEncodage', this.value)">
+            <option value="ascii" data-i18n="encodage_ascii">Sans accents (sûr)</option>
+            <option value="cp858" data-i18n="encodage_cp858">Accents (page 19)</option>
+            <option value="cp1252" data-i18n="encodage_cp1252">Accents (page 16)</option>
+          </select>
+        </div>
+      </div>
+      <div class="meta" style="margin-top:6px;" data-i18n="ticket_encodage_desc">Si les accents sortent mal, garde « Sans accents ».</div>
+      <button type="button" class="btn outline block" style="margin-top:10px;" data-i18n="test_impression" onclick="imprimerTest()">🖨️ Imprimer un test</button>
+    </div>
+
     <div class="card" style="margin-bottom:0;">
       <label class="field" style="margin-top:0;" data-i18n="seuil_defaut">Seuil d'alerte stock bas par défaut</label>
       <input type="number" id="paramSeuilDefaut" min="0" step="any" inputmode="decimal" oninput="majParametre('seuilDefaut', parseFloat(this.value)||0)">
@@ -1028,6 +1085,13 @@
   <div class="row" style="margin-top:8px; justify-content:flex-start;">
     <button class="btn amber sm" data-i18n="exporter" onclick="exporterDonnees()">⬇️ Exporter (JSON)</button>
     <button class="btn outline sm" data-i18n="plus_tard" onclick="reporterRappelSauvegarde()">Plus tard</button>
+  </div>
+</div>
+
+<div class="mode-secours rappel" id="avisFondsCaisse" role="status">
+  <div class="meta">💰 <span id="avisFondsCaisseTexte"></span></div>
+  <div class="row" style="margin-top:8px; justify-content:flex-start;">
+    <button class="btn amber sm" data-i18n="compris" onclick="fermerAvisFondsCaisse()">Compris</button>
   </div>
 </div>
 
@@ -1130,9 +1194,44 @@ function atomicWrite(storeNames, opsFn){
     // P1-003 : PAS de preventDefault() — une requête en échec doit annuler TOUTE la transaction.
     tx.onerror = (e) => { reject((e && e.target && e.target.error) || tx.error); };
     tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
-    try{ opsFn(stores); }
+    // D1 : chaque objet écrit passe par normaliserMontants (montants au centime exact).
+    const vues = {};
+    storeNames.forEach(name => { const st = stores[name]; vues[name] = {
+      put: o => st.put(normaliserMontants(name, o)), delete: k => st.delete(k), clear: () => st.clear(), get: k => st.get(k)
+    }; });
+    try{ opsFn(vues); }
     catch(err){ try{ tx.abort(); }catch(e2){} reject(err); }
   });
+}
+/* ===================== D1 : ARGENT AU CENTIME EXACT =====================
+   Les flottants laissaient des résidus (0,1 + 0,2 = 0,30000000000000004) : une facture
+   payée en entier restait « Partiel / reste 1e-16 » (P2-001). Règle : tout montant ÉCRIT est
+   arrondi au centime (un nombre à 2 décimales relit exactement le même nombre de centimes),
+   et tout montant CALCULÉ (reste, payé net, retours, caisse) est arrondi avant comparaison.
+   Le format stocké ne change pas : une ancienne version de TAJER relit les mêmes données. */
+function arr(x){
+  const n = Number(x);
+  if(!isFinite(n)) return 0;
+  return (Math.round(Number((n*100).toPrecision(15)))/100) || 0;   // || 0 : pas de -0
+}
+const centimes = x => Math.round(Number((Number(x||0)*100).toPrecision(15)));
+const arrQte = x => { const n = Number(x); return isFinite(n) ? (Math.round(Number((n*1e6).toPrecision(15)))/1e6 || 0) : x; };
+const CHAMPS_MONTANT = {
+  ventes: ['total','montantPaye','montantRembourse','payeParAvoir','montantCompense'],
+  achats: ['total','montantPaye','montantRembourse','payeParAvoir','montantCompense'],
+  clients: ['solde','soldeInitial','caInitial'], fournisseurs: ['solde','soldeInitial','caInitial'],
+  caisse: ['montant'], retoursVente: ['montant','compense'], retoursAchat: ['montant','compense']
+};
+function normaliserMontants(store, o){
+  if(!o || typeof o!=='object') return o;
+  for(const k of CHAMPS_MONTANT[store]||[]) if(typeof o[k]==='number') o[k] = arr(o[k]);
+  if(store==='produits' && typeof o.stock==='number') o.stock = arrQte(o.stock);
+  if(store==='caisse' && o.lien && typeof o.lien==='object'){
+    if(typeof o.lien.initial==='number') o.lien.initial = arr(o.lien.initial);
+    const r = o.lien.repartition;
+    if(r && typeof r==='object') for(const k of Object.keys(r)) if(typeof r[k]==='number') r[k] = arr(r[k]);
+  }
+  return o;
 }
 /* P1-015 : identifiant aléatoire 122 bits (UUID v4) ; repli : 16 octets crypto. */
 function uid(){
@@ -1205,6 +1304,32 @@ async function ecrireSur(construirePlan){
   try{ construirePlan(b); await commit(b.plan()); return true; }
   catch(e){ console.error(e); toast(t('err_operation_echouee')); return false; }
 }
+/* P7-001 : numéros de bons SÉQUENTIELS par année (V-2026-00001, A-2026-00001), au lieu des
+   8 derniers chiffres de l'horloge (non suivis, et répétés toutes les 27,8 h). Le plus haut numéro
+   déjà donné est gardé (enregistrement « numeros », même transaction que le bon) : supprimer le
+   dernier bon ne fait pas réutiliser son numéro. Les anciens numéros ne sont pas modifiés. */
+const ID_NUMEROS = 'numeros';
+let NUMEROS = {};
+async function chargerNumeros(){
+  try{
+    const r = await new Promise((resolve, reject)=>{
+      const req = txStore('parametres').get(ID_NUMEROS);
+      req.onsuccess = ()=>resolve(req.result); req.onerror = ()=>reject(req.error);
+    });
+    NUMEROS = r ? Object.assign({}, r) : {};
+  }catch(e){ console.error(e); NUMEROS = {}; }
+}
+function prochainNumero(prefixe, docs, dateISO){
+  const d = new Date(dateISO); const an = isNaN(d) ? new Date().getFullYear() : d.getFullYear();
+  const tete = prefixe+'-'+an+'-', cle = prefixe+an;
+  let max = Number(NUMEROS[cle])||0;
+  for(const x of docs){
+    const n = x.numero;
+    if(typeof n==='string' && n.startsWith(tete)){ const k = parseInt(n.slice(tete.length), 10); if(k > max) max = k; }
+  }
+  const enreg = Object.assign({}, NUMEROS, {id:ID_NUMEROS, [cle]: max+1});
+  return {numero: tete+String(max+1).padStart(5,'0'), enreg};
+}
 const DOC = {
   vente:{ store:'ventes', liste:()=>VENTES, retStore:'retoursVente', retours:()=>RETOURS_VENTE, cleRet:'venteId',
     tiersStore:'clients', tiers:()=>CLIENTS, cleTiers:'clientId', prix:'prixVente', sensStock:-1, sensCaisse:'entree',
@@ -1227,6 +1352,17 @@ const montantRetourne = (K, id) => K.retours().filter(r=>r[K.cleRet]===id).reduc
 const soldeRestantDoc = (K, d) => Math.max(0, (d.total||0) - montantRetourne(K, d.id) - payeNet(d));
 /* Garde de stock commune : deltaDoc = variation de quantité sur la ligne du document.
    Le stock ne passe jamais sous zéro ; ligne hors stock (produitId:null) = aucun impact (A3). */
+/* D3 (décision du 11/12/2026) : coût = MOYENNE PONDÉRÉE. Chaque entrée de stock achetée
+   recalcule le coût : (stock × coût actuel + quantité entrée × prix payé) / nouveau stock.
+   Stock nul ou négatif avant l'entrée : le coût devient le prix payé. Les retours et
+   suppressions ne changent pas le coût (sortie au coût moyen). Avant : dernier prix payé (P2-004). */
+const arrCout = x => { const n = Number(x); return isFinite(n) ? (Math.round(Number((n*1e4).toPrecision(15)))/1e4 || 0) : 0; };
+function coutMoyenApresEntree(stockAvant, coutAvant, qteEntree, valeurEntree){
+  const s = Number(stockAvant)||0, q = Number(qteEntree)||0;
+  if(!(q > EPS)) return arrCout(coutAvant||0);
+  if(s <= EPS) return arrCout(valeurEntree / q);
+  return arrCout((s*(Number(coutAvant)||0) + valeurEntree) / (s + q));
+}
 function bougerStock(b, K, produitId, deltaDoc, nomLigne, errKey){
   if(!produitId || !deltaDoc) return null;
   const p = PRODUITS.find(x=>x.id===produitId);
@@ -1261,6 +1397,16 @@ function planModifLigne(K, doc, i, newQte, newPU){
   const b = brouillon();
   const eStock = bougerStock(b, K, l.produitId, newQte - l.qte, l.nom);
   if(eStock) return eStock;
+  // D3 / P2-008 : corriger un achat (quantité ou prix) corrige le coût moyen de la différence de valeur.
+  if(K.majPrixProduit && l.produitId){
+    const p = PRODUITS.find(x=>x.id===l.produitId);
+    if(p){
+      const pc = b.get('produits', p), qApres = pc.stock || 0, qAvant = qApres - (newQte - l.qte);
+      const valeur = Math.max(0, qAvant)*(p.prixAchat||0) + delta;
+      if(qApres > EPS && valeur >= 0) pc.prixAchat = arrCout(valeur / qApres);
+      else if(qApres > EPS) pc.prixAchat = arrCout(newPU);
+    }
+  }
   const d = b.get(K.store, doc), dl = d.items[i];
   if(ret > 0 && changePrix){
     d.items.splice(i, 1, Object.assign({}, dl, {qte:ret}),
@@ -1278,7 +1424,8 @@ function planAjoutLigne(K, doc, ligne){
   if(eStock) return eStock;
   if(K.majPrixProduit && ligne.produitId){
     const p = PRODUITS.find(x=>x.id===ligne.produitId);
-    if(p) b.get('produits', p).prixAchat = ligne[K.prix];
+    if(p){ const pc = b.get('produits', p);   // bougerStock a déjà ajouté la quantité : stock d'avant = stock − qte
+      pc.prixAchat = coutMoyenApresEntree((pc.stock||0) - ligne.qte, p.prixAchat, ligne.qte, ligne.qte*ligne[K.prix]); }
   }
   const montant = ligne.qte * ligne[K.prix];
   const d = b.get(K.store, doc);
@@ -1314,8 +1461,9 @@ function imputerDette(b, K, x, montant, exclureDocId){
 /* Moteur de paiement (A3) : ciblé sur un document, ou ancienne dette d'abord puis FIFO (D4).
    Montant borné au reste dû. Le mouvement de caisse garde la répartition exacte (C1). */
 function planPaiement(K, tiersId, montantSaisi, docIdCible){
-  const x = K.tiers().find(y=>y.id===tiersId);
-  if(!x) return {err:'err_montant'};
+  // P2-002 : un document sans tiers (achat sans fournisseur, tiers supprimé) reste payable s'il est ciblé.
+  const x = tiersId ? K.tiers().find(y=>y.id===tiersId) : null;
+  if(!x && !docIdCible) return {err:'err_montant'};
   let montant = parseFloat(montantSaisi);
   if(!(montant > 0)) return {err:'err_montant'};
   const b = brouillon();
@@ -1332,9 +1480,9 @@ function planPaiement(K, tiersId, montantSaisi, docIdCible){
     if(!(montant > 0)) return {err:'err_montant'};
     ({touches, repartition, initial} = imputerDette(b, K, x, montant, null));
   }
-  b.get(K.tiersStore, x).solde = Math.max(0, (x.solde||0) - montant);
-  const motif = t(K.motifPaiement)+' - '+x.nom+(touches.length ? ' ('+touches.join(', ')+')' : '');
-  const lien = {type:K.lienTiers, id:x.id, [K.lienListe]:touches, repartition};
+  if(x) b.get(K.tiersStore, x).solde = Math.max(0, (x.solde||0) - montant);
+  const motif = t(K.motifPaiement)+(x ? ' - '+x.nom : '')+(touches.length ? ' ('+touches.join(', ')+')' : '');
+  const lien = {type:K.lienTiers, id:x ? x.id : null, [K.lienListe]:touches, repartition};
   if(initial > 0) lien.initial = initial;
   b.ajouter('caisse', {id:uid(), date:nowISO(), type:K.sensCaisse, montant, motif, lien});
   return {plan:b.plan(), montant};
@@ -1501,6 +1649,31 @@ async function migrerDonnees(){
   plan.puts.parametres = [params];
   await commit(plan);
   PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, params);
+}
+
+/* D1 — migration unique des montants déjà enregistrés (indicateur centimesV1, pas de
+   changement de versionDonnees : une ancienne version relit les données sans blocage = retour
+   arrière possible). Si au moins un enregistrement change, une copie COMPLÈTE d'avant est
+   d'abord téléchargée ; puis tout est écrit en UNE transaction (tout ou rien). */
+async function normaliserCentimesExistants(){
+  if(PARAMETRES.centimesV1 || !ecritureAutorisee) return 0;
+  const puts = {};
+  for(const [store, arrFn] of Object.entries(ETAT_STORES)){
+    if(store==='parametres' || typeof arrFn!=='function') continue;
+    for(const o of arrFn()){
+      if(!o || typeof o!=='object') continue;
+      const avant = JSON.stringify(o);
+      const copie = normaliserMontants(store, JSON.parse(avant));
+      if(JSON.stringify(copie)!==avant) (puts[store] = puts[store] || []).push(copie);
+    }
+  }
+  const n = Object.values(puts).reduce((s,a)=>s+a.length, 0);
+  if(n) telechargerJSON(donneesExport(), 'tajer-avant-centimes-'+new Date().toISOString().slice(0,10)+'.json');
+  const params = Object.assign({}, PARAMETRES, {id:'parametres', centimesV1:true});
+  puts.parametres = [params];
+  await commit({puts});
+  PARAMETRES = Object.assign({}, PARAMETRES, {centimesV1:true});
+  return n;
 }
 
 /* ===================== INTÉGRITÉ DES DONNÉES =====================
@@ -1727,25 +1900,25 @@ function fmtQty(n, unite){
 }
 /* Payé NET = encaissé − remboursé en caisse lors des retours (L15).
    montantPaye reste le montant brut encaissé, jamais diminué. */
-const payeNet = d => (d.montantPaye||0) - (d.montantRembourse||0);
+const payeNet = d => arr((d.montantPaye||0) - (d.montantRembourse||0));
 function statutPaiement(obj, montantRetourne){
-  const total = (obj.total||0) - (montantRetourne||0);
-  const paye = payeNet(obj);
+  const total = centimes((obj.total||0) - (montantRetourne||0));
+  const paye = centimes(payeNet(obj));
   if(total<=0 || paye >= total) return {cls:'ok', label:t('pill_paye')};
   if(paye > 0) return {cls:'warn', label:t('pill_partiel')};
   return {cls:'credit', label:t('pill_impaye')};
 }
 function montantRetourneVente(venteId){
-  return RETOURS_VENTE.filter(r=>r.venteId===venteId).reduce((s,r)=>s+r.montant,0);
+  return arr(RETOURS_VENTE.filter(r=>r.venteId===venteId).reduce((s,r)=>s+r.montant,0));
 }
 function montantRetourneAchat(achatId){
-  return RETOURS_ACHAT.filter(r=>r.achatId===achatId).reduce((s,r)=>s+r.montant,0);
+  return arr(RETOURS_ACHAT.filter(r=>r.achatId===achatId).reduce((s,r)=>s+r.montant,0));
 }
 function soldeRestantVente(v){
-  return Math.max(0, (v.total||0) - montantRetourneVente(v.id) - payeNet(v));
+  return Math.max(0, arr((v.total||0) - montantRetourneVente(v.id) - payeNet(v)));
 }
 function soldeRestantAchat(a){
-  return Math.max(0, (a.total||0) - montantRetourneAchat(a.id) - payeNet(a));
+  return Math.max(0, arr((a.total||0) - montantRetourneAchat(a.id) - payeNet(a)));
 }
 let toastTimer;
 function toast(msg){
@@ -1836,6 +2009,12 @@ function remplirParametresUI(){
   document.getElementById('paramDevise').value = PARAMETRES.devise || '';
   document.getElementById('paramSeuilDefaut').value = PARAMETRES.seuilDefaut!=null ? PARAMETRES.seuilDefaut : 5;
   document.getElementById('paramLangue').value = PARAMETRES.langue || 'fr';
+  document.getElementById('paramBoutiqueNom').value = PARAMETRES.boutiqueNom || '';
+  document.getElementById('paramBoutiqueAdresse').value = PARAMETRES.boutiqueAdresse || '';
+  document.getElementById('paramBoutiqueTel').value = PARAMETRES.boutiqueTel || '';
+  document.getElementById('paramTicketPied').value = PARAMETRES.ticketPied || '';
+  document.getElementById('paramTicketLargeur').value = String(largeurTicket());
+  document.getElementById('paramTicketEncodage').value = PARAMETRES.ticketEncodage || 'ascii';
   afficherEtatSauvegarde();
 }
 function openParametres(){
@@ -1906,7 +2085,8 @@ function applyTranslations(){
   }
   // Re-render all dynamic views/content with the new language (each isolated: P0-001)
   rendreSansBloquer([remplirSelectProduits, remplirSelectFournisseurs, renderClients, renderFournisseurs,
-    renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange]);
+    renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange,
+    remplirSelectVendeurs, afficherEtatSauvegarde, verifierRappelSauvegarde, ()=>afficherSauvegardeAutoInfo()]);   // P6-001
 }
 /* P1-004 : UNE seule opération d'écriture à la fois dans l'onglet. Le verrou par bouton
    ne suffisait pas : paiement + retour sur la même vente partaient du même état et le
@@ -1984,14 +2164,16 @@ function remplirSelectVendeurs(){
   sel.innerHTML = '<option value="">'+t('opt_choisir')+'</option>' + actifs.map(v=>`<option value="${v.id}">${esc(v.nom)}</option>`).join('');
   if(dernierVendeurUtilise && actifs.some(v=>v.id===dernierVendeurUtilise)) sel.value = dernierVendeurUtilise;
 }
+/* P2-005 : chiffre d'affaires NET (après retours), le même partout : Bilan, graphique, classement. */
+const venteNette = v => (v.total||0) - montantRetourneVente(v.id);
 function caParVendeur(debut, fin){
   const totaux = {};
   VENTES.forEach(v=>{
     const d = new Date(v.date);
-    if(d < debut || d > fin) return;
+    if(d < debut || d >= fin) return;
     const key = v.vendeurId || '_sans';
     if(!totaux[key]) totaux[key] = {total:0, nb:0};
-    totaux[key].total += v.total;
+    totaux[key].total += venteNette(v);
     totaux[key].nb += 1;
   });
   return totaux;
@@ -2007,7 +2189,7 @@ function switchView(name){
   document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('active', b.dataset.view===name));
   if(name==='clients') renderClients();
   if(name==='achats') renderFournisseurs();
-  if(name==='historique') renderHistorique();
+  if(name==='historique') renderHistorique(true);
   if(name==='bilan') renderBilan();
   if(name==='vente') reafficherModalVenteSiEnCours();
   updateMiniCartBar();
@@ -2090,6 +2272,9 @@ function openProduitModal(id){
     document.getElementById('pSeuilAlerte').value = (p.seuilAlerte!=null) ? p.seuilAlerte : 5;
     setUniteChamp(p.unite);
     document.getElementById('btnSupprimerProduit').style.display='block';
+    document.getElementById('historiqueStockWrap').style.display='block';
+    document.getElementById('historiqueStockListe').style.display='none';
+    document.getElementById('historiqueStockToggle').textContent='▾';
   } else {
     document.getElementById('pNom').value='';
     document.getElementById('pPrixAchat').value='';
@@ -2098,9 +2283,48 @@ function openProduitModal(id){
     document.getElementById('pSeuilAlerte').value= (PARAMETRES.seuilDefaut!=null ? PARAMETRES.seuilDefaut : 5);
     setUniteChamp(null);
     document.getElementById('btnSupprimerProduit').style.display='none';
+    document.getElementById('historiqueStockWrap').style.display='none';
   }
   openModal('modalProduit');
 }
+/* D2 — historique du stock d'un produit, RECONSTITUÉ à partir de ce qui est déjà enregistré :
+   lignes de ventes (−), d'achats (+), retours clients (+) et fournisseurs (−), corrections
+   manuelles (produit.ajustements). Somme = stock attendu ; un écart (corrections faites avec une
+   ancienne version, avant ce journal) est affiché tel quel. Aucun nouveau magasin de données :
+   pas de changement de version de la base, retour arrière possible. */
+function mouvementsStockProduit(pid){
+  const m = [];
+  for(const v of VENTES) for(const l of (v.items||[])) if(l.produitId===pid) m.push({date:v.date, qte:-(l.qte||0), type:'vente', ref:v.numero, docId:v.id});
+  for(const a of ACHATS) for(const l of (a.items||[])) if(l.produitId===pid) m.push({date:a.date, qte:(l.qte||0), type:'achat', ref:a.numero, docId:a.id});
+  const numV = new Map(VENTES.map(v=>[v.id, v.numero])), numA = new Map(ACHATS.map(a=>[a.id, a.numero]));
+  for(const r of RETOURS_VENTE) for(const l of (r.items||[])) if(l.produitId===pid) m.push({date:r.date, qte:(l.qte||0), type:'retour_client', ref:numV.get(r.venteId)||''});
+  for(const r of RETOURS_ACHAT) for(const l of (r.items||[])) if(l.produitId===pid) m.push({date:r.date, qte:-(l.qte||0), type:'retour_fournisseur', ref:numA.get(r.achatId)||''});
+  const p = PRODUITS.find(x=>x.id===pid);
+  for(const a of ((p && Array.isArray(p.ajustements)) ? p.ajustements : [])) m.push({date:a.date, qte:a.delta||0, type: a.motif==='initial' ? 'stock_initial' : 'correction', ref:''});
+  m.sort((x,y)=> (Date.parse(y.date)||0) - (Date.parse(x.date)||0));
+  const somme = arrQte(m.reduce((s,x)=>s+x.qte, 0));
+  return {mouvements:m, somme, stock: p ? (p.stock||0) : 0, ecart: p ? arrQte((p.stock||0) - somme) : 0};
+}
+function basculerHistoriqueStock(){
+  const el = document.getElementById('historiqueStockListe');
+  const ouvert = el.style.display!=='none';
+  el.style.display = ouvert ? 'none' : 'block';
+  document.getElementById('historiqueStockToggle').textContent = ouvert ? '▾' : '▴';
+  if(!ouvert) renderHistoriqueStock(document.getElementById('pId').value);
+}
+function renderHistoriqueStock(pid){
+  const p = PRODUITS.find(x=>x.id===pid); const el = document.getElementById('historiqueStockListe');
+  if(!p || !el) return;
+  const h = mouvementsStockProduit(pid);
+  const lignes = h.mouvements.slice(0, 100).map(x=>`<div class="list-item"><div><div class="name">${esc(t('mvt_stock_'+x.type))} ${x.ref ? '· '+esc(x.ref) : ''}</div><div class="meta">${x.date ? dateFR(x.date) : ''}</div></div>
+      <div class="amount ${x.qte<0?'neg':'pos'}">${x.qte>0?'+':''}${fmtQtyH(x.qte, p.unite)}</div></div>`).join('');
+  const ecart = Math.abs(h.ecart) > 1e-6
+    ? `<div class="meta" style="margin-top:6px;">${esc(t('stock_ecart_non_explique'))} ${x_signe(h.ecart)}${fmtQtyH(h.ecart, p.unite)}</div>` : '';
+  el.innerHTML = `<div class="meta">${esc(t('stock_actuel'))} ${fmtQtyH(h.stock, p.unite)} · ${h.mouvements.length} ${esc(t('mouvements_label'))}</div>${ecart}`
+    + (lignes || '<div class="empty">'+t('aucun_mouvement_stock')+'</div>')
+    + (h.mouvements.length > 100 ? '<div class="meta" style="padding:6px 0;">'+t('integrite_plus')+'</div>' : '');
+}
+const x_signe = n => n > 0 ? '+' : '';
 async function enregistrerProduit(){
   await withLock(document.getElementById('btnEnregistrerProduit'), async ()=>{
     const id = document.getElementById('pId').value;
@@ -2117,8 +2341,16 @@ async function enregistrerProduit(){
     const ok = await ecrireSur(b=>{
       const ex = id && PRODUITS.find(x=>x.id===id);
       if(id && !ex) throw new Error('produit introuvable');
-      if(ex) Object.assign(b.get('produits', ex), champs);
-      else b.ajouter('produits', Object.assign({id:uid()}, champs));
+      // D2 : toute correction MANUELLE du stock est notée (date, avant → après) : avec les ventes,
+      // achats et retours, elle explique le stock affiché (historique du produit).
+      const avant = ex ? (ex.stock||0) : 0;
+      const ajust = Math.abs(stock - avant) > EPS
+        ? {date:nowISO(), delta:arrQte(stock - avant), avant, apres:stock, motif: ex ? 'manuel' : 'initial'} : null;
+      if(ex){
+        const pc = Object.assign(b.get('produits', ex), champs);
+        if(ajust) pc.ajustements = (Array.isArray(ex.ajustements) ? ex.ajustements : []).concat([ajust]);
+      }
+      else b.ajouter('produits', Object.assign({id:uid()}, champs, ajust ? {ajustements:[ajust]} : {}));
     });
     if(!ok) return;
     remplirSelectProduits();
@@ -2388,8 +2620,10 @@ async function validerVente(){
       const vente = {
         id: uid(), date: dateVenteISO, clientId, vendeurId,
         items: panierVente.slice(), total, montantPaye,
-        mode: modePaiementVente, numero: 'V-'+Date.now().toString().slice(-8)
+        mode: modePaiementVente, numero: ''
       };
+      const num = prochainNumero('V', VENTES, dateVenteISO);
+      vente.numero = num.numero;
 
       // Aggregate stock deltas per product first: a cart can hold two lines
       // for the same product added separately, and each must contribute its
@@ -2399,11 +2633,17 @@ async function validerVente(){
         if(!l.produitId) continue;
         deltaQteParProduit[l.produitId] = (deltaQteParProduit[l.produitId]||0) + l.qte;
       }
+      // P2-003 : le stock a pu baisser depuis l'ajout au panier → contrôle au moment d'enregistrer.
+      for(const pid of Object.keys(deltaQteParProduit)){
+        const p = PRODUITS.find(x=>x.id===pid);
+        const ligne = panierVente.find(l=>l.produitId===pid);
+        if(!p){ toast(t('err_choisir_produit')+' : '+(ligne ? ligne.nom : '')); return; }
+        if((p.stock||0) - deltaQteParProduit[pid] < -EPS){ toast(p.nom+' — '+t('err_stock_insuffisant')+fmtQty(p.stock||0, p.unite)+')'); return; }
+      }
       const produitsAMaj = Object.keys(deltaQteParProduit).map(pid=>{
         const p = PRODUITS.find(x=>x.id===pid);
-        if(!p) return null;
         return Object.assign({}, p, {stock:(p.stock||0)-deltaQteParProduit[pid]});
-      }).filter(Boolean);
+      });
 
       const reste = total - montantPaye;
       const c = CLIENTS.find(x=>x.id===clientId);
@@ -2413,15 +2653,16 @@ async function validerVente(){
         ? {id:uid(), date:dateVenteISO, type:'entree', montant:montantPaye, motif:t('motif_vente')+' '+vente.numero, lien:{type:'vente', id:vente.id}}
         : null;
 
-      await atomicWrite(['ventes','produits','clients','caisse'], (stores)=>{
+      await atomicWrite(['ventes','produits','clients','caisse','parametres'], (stores)=>{
         stores.ventes.put(vente);
+        stores.parametres.put(num.enreg);
         produitsAMaj.forEach(p=> stores.produits.put(p));
         if(clientMaj) stores.clients.put(clientMaj);
         if(mvt) stores.caisse.put(mvt);
       });
 
       // Commit succeeded — now sync in-memory state to match what's persisted.
-      VENTES.push(vente);
+      VENTES.push(vente); NUMEROS = num.enreg;
       produitsAMaj.forEach(pCopy=>{
         const p = PRODUITS.find(x=>x.id===pCopy.id);
         if(p) p.stock = pCopy.stock;
@@ -2451,30 +2692,67 @@ async function validerVente(){
   });
   majEtatBoutonValiderVente();
 }
-function afficherRecuVente(vente){
+/* P5-005 : ticket mis en page pour la largeur du papier (58 mm = 32 colonnes, 80 mm = 48),
+   en-tête de la boutique (Paramètres), noms longs coupés, montants alignés à droite. */
+function largeurTicket(){ return PARAMETRES.ticketLargeur===48 ? 48 : 32; }
+function couperTexte(txt, L){
+  const out = []; let ligne = '';
+  for(const mot of String(txt||'').split(/\s+/).filter(Boolean)){
+    let m = mot;
+    while(m.length > L){ if(ligne){ out.push(ligne); ligne=''; } out.push(m.slice(0, L)); m = m.slice(L); }
+    if(!m) continue;
+    if(!ligne) ligne = m;
+    else if(ligne.length + 1 + m.length <= L) ligne += ' ' + m;
+    else { out.push(ligne); ligne = m; }
+  }
+  if(ligne) out.push(ligne);
+  return out.length ? out : [''];
+}
+function centrerTexte(txt, L){
+  return couperTexte(txt, L).map(l=> ' '.repeat(Math.max(0, Math.floor((L - l.length)/2))) + l);
+}
+function ligneGaucheDroite(g, d, L){
+  g = String(g); d = String(d);
+  if(g.length + 1 + d.length <= L) return [g + ' '.repeat(L - g.length - d.length) + d];
+  const lignes = couperTexte(g, L);
+  const der = lignes[lignes.length-1];
+  if(der.length + 1 + d.length <= L){ lignes[lignes.length-1] = der + ' '.repeat(L - der.length - d.length) + d; return lignes; }
+  return lignes.concat([' '.repeat(Math.max(0, L - d.length)) + d]);
+}
+function texteRecuVente(vente, L){
+  L = L || largeurTicket();
   const client = CLIENTS.find(c=>c.id===vente.clientId);
-  let txt = '';
-  txt += '         TAJER\n';
-  txt += '------------------------\n';
-  txt += t('recu_bon')+': '+vente.numero+'\n';
-  txt += dateFR(vente.date)+'\n';
-  if(client) txt += t('nom')+': '+client.nom+'\n';
-  txt += '------------------------\n';
+  const trait = '-'.repeat(L);
+  const out = [];
+  out.push(...centrerTexte(PARAMETRES.boutiqueNom || 'TAJER', L));
+  if(PARAMETRES.boutiqueAdresse) out.push(...centrerTexte(PARAMETRES.boutiqueAdresse, L));
+  if(PARAMETRES.boutiqueTel) out.push(...centrerTexte(PARAMETRES.boutiqueTel, L));
+  out.push(trait);
+  out.push(...ligneGaucheDroite(t('recu_bon')+': '+vente.numero, '', L));
+  out.push(dateFR(vente.date));
+  if(client) out.push(...couperTexte(t('nom')+': '+client.nom, L));
+  out.push(trait);
   for(const l of vente.items){
-    txt += l.nom+'\n';
-    txt += '  '+fmtQty(l.qte, l.unite)+' x '+fmt(l.prixVente)+' = '+fmt(l.qte*l.prixVente)+'\n';
+    out.push(...couperTexte(l.nom, L));
+    out.push(...ligneGaucheDroite('  '+fmtQty(l.qte, l.unite)+' x '+fmt(l.prixVente), fmt(l.qte*l.prixVente), L));
   }
-  txt += '------------------------\n';
-  txt += t('recu_total')+': '+fmt(vente.total)+'\n';
-  txt += t('recu_paye')+': '+fmt(vente.montantPaye)+'\n';
+  out.push(trait);
+  out.push(...ligneGaucheDroite(t('recu_total'), fmt(vente.total), L));
+  const retour = montantRetourneVente(vente.id);
+  if(retour > 0) out.push(...ligneGaucheDroite(t('pill_retour'), '-'+fmt(retour), L));
+  out.push(...ligneGaucheDroite(t('recu_paye'), fmt(vente.montantPaye), L));
   const reste = soldeRestantVente(vente);
-  if(reste>0) txt += t('recu_reste')+': '+fmt(reste)+'\n';
+  if(reste > 0) out.push(...ligneGaucheDroite(t('recu_reste'), fmt(reste), L));
   if(client){
-    txt += '------------------------\n';
-    txt += t('solde_compte_client')+': '+fmt(client.solde||0)+'\n';
+    out.push(trait);
+    out.push(...ligneGaucheDroite(t('solde_compte_client'), fmt(client.solde||0), L));
   }
-  txt += '------------------------\n';
-  txt += t('merci_confiance')+'\n';
+  out.push(trait);
+  out.push(...centrerTexte(PARAMETRES.ticketPied || t('merci_confiance'), L));
+  return out.join('\n') + '\n';
+}
+function afficherRecuVente(vente){
+  const txt = texteRecuVente(vente);
   document.getElementById('recuTexte').textContent = txt;
   window._dernierRecu = txt;
   openModal('modalRecu');
@@ -2634,7 +2912,7 @@ async function ajouterProduitAVente(){
 async function payerVenteDepuisHistorique(){
   const v = VENTES.find(x=>x.id===window._currentVenteId);
   await executerOperation(document.getElementById('btnPayerVente'),
-    ()=> (v && v.clientId) ? planPaiement(DOC.vente, v.clientId, document.getElementById('vdMontantPaiement').value, v.id) : {err:'err_montant'},
+    ()=> v ? planPaiement(DOC.vente, v.clientId || null, document.getElementById('vdMontantPaiement').value, v.id) : {err:'err_montant'},
     ()=>{ renderVenteDetailContent(v);
       renderHistorique(); renderClients(); renderHomeWidgets(); renderBilan();
       confirmerAnimation(); toast(t('toast_paiement_encaisse')); });
@@ -2759,7 +3037,7 @@ async function ajouterProduitAAchat(){
 async function payerAchatDepuisHistorique(){
   const a = ACHATS.find(x=>x.id===window._currentAchatId);
   await executerOperation(document.getElementById('btnPayerAchat'),
-    ()=> (a && a.fournisseurId) ? planPaiement(DOC.achat, a.fournisseurId, document.getElementById('adMontantPaiement').value, a.id) : {err:'err_montant'},
+    ()=> a ? planPaiement(DOC.achat, a.fournisseurId || null, document.getElementById('adMontantPaiement').value, a.id) : {err:'err_montant'},
     ()=>{ renderAchatDetailContent(a);
       renderHistorique(); renderFournisseurs(); renderHomeWidgets(); renderBilan();
       toast(t('toast_paiement_effectue')); });
@@ -2782,59 +3060,128 @@ async function supprimerAchat(){
 }
 
 /* ===================== IMPRESSION TICKET (ESC/POS Bluetooth + fallback RawBT) ===================== */
-function texteVersESCPOS(texte){
-  const encoder = new TextEncoder();
-  const init = new Uint8Array([0x1B, 0x40]);
-  const body = encoder.encode(texte + '\n\n\n');
-  const cut  = new Uint8Array([0x1D, 0x56, 0x42, 0x00]);
-  const out = new Uint8Array(init.length + body.length + cut.length);
-  out.set(init, 0); out.set(body, init.length); out.set(cut, init.length+body.length);
+/* P5-001 (= P0-010) : les imprimantes thermiques ne lisent pas l'UTF-8. Chaque montant contenait
+   une espace fine insécable (U+202F) et les claviers mobiles tapent l'apostrophe ’ : imprimées
+   comme des pavés noirs. Par défaut le ticket est converti en ASCII pur (é → e), ce que TOUTE
+   imprimante ESC/POS sait imprimer. Option : accents via une page de code (ESC t n). */
+const IMPRIMANTE_ASCII = {'\u2019':"'", '\u2018':"'", '\u02BC':"'", '\u00B4':"'", '\u201C':'"', '\u201D':'"', '\u00AB':'"', '\u00BB':'"',
+  '\u2013':'-', '\u2014':'-', '\u2212':'-', '\u2026':'...', '\u00A0':' ', '\u202F':' ', '\u2009':' ', '\u2007':' ', '\u2008':' ',
+  '\u20AC':'EUR', '\u0153':'oe', '\u0152':'OE', '\u00E6':'ae', '\u00C6':'AE', '\u00DF':'ss', '\u00D7':'x', '\u00B0':'o'};
+/* CP858 (= CP850 + €) : lettres françaises. CP1252 : identique au Latin-1 pour U+00A0..U+00FF. */
+const CP858 = {'Ç':0x80,'ü':0x81,'é':0x82,'â':0x83,'ä':0x84,'à':0x85,'ç':0x87,'ê':0x88,'ë':0x89,'è':0x8A,'ï':0x8B,'î':0x8C,
+  'É':0x90,'ô':0x93,'ö':0x94,'û':0x96,'ù':0x97,'Â':0xB6,'À':0xB7,'Ê':0xD2,'È':0xD4,'€':0xD5,'Î':0xD7,'Ô':0xE2,'Û':0xEA,'Ù':0xEB};
+const CP1252_EXTRA = {'€':0x80,'’':0x92,'‘':0x91,'“':0x93,'”':0x94,'–':0x96,'—':0x97,'…':0x85,'œ':0x9C,'Œ':0x8C};
+const PAGE_CODE_ESC_T = {cp1252:16, cp858:19};
+function versAscii(c){
+  if(IMPRIMANTE_ASCII[c]!=null) return IMPRIMANTE_ASCII[c];
+  const base = c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return /^[\x20-\x7E]+$/.test(base) ? base : '?';
+}
+function texteImprimable(texte){
+  return String(texte||'').replace(/\r/g,'').replace(/[^\n\x20-\x7E]/g, versAscii);
+}
+function octetsImprimante(texte, encodage){
+  const out = [];
+  for(const c of String(texte||'').replace(/\r/g,'')){
+    const code = c.codePointAt(0);
+    if(c==='\n' || (code >= 0x20 && code <= 0x7E)){ out.push(code); continue; }
+    if(encodage==='cp858' && CP858[c]!=null){ out.push(CP858[c]); continue; }
+    if(encodage==='cp1252'){
+      if(CP1252_EXTRA[c]!=null){ out.push(CP1252_EXTRA[c]); continue; }
+      if(code >= 0xC0 && code <= 0xFF){ out.push(code); continue; }
+    }
+    for(const a of versAscii(c)) out.push(a.charCodeAt(0));
+  }
   return out;
 }
-async function imprimerESCPOSBluetooth(texte){
-  if(!('bluetooth' in navigator)){
-    throw new Error('Web Bluetooth non supporté sur ce navigateur');
-  }
-  const device = await navigator.bluetooth.requestDevice({
-    acceptAllDevices: true,
-    optionalServices: ['000018f0-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb']
-  });
-  const server = await device.gatt.connect();
+function texteVersESCPOS(texte, encodage){
+  encodage = encodage || PARAMETRES.ticketEncodage || 'ascii';
+  const init = [0x1B, 0x40];
+  const page = PAGE_CODE_ESC_T[encodage]!=null ? [0x1B, 0x74, PAGE_CODE_ESC_T[encodage]] : [];
+  const body = octetsImprimante(texte + '\n\n\n', encodage);
+  const cut  = [0x1D, 0x56, 0x42, 0x00];
+  return new Uint8Array([...init, ...page, ...body, ...cut]);
+}
+/* P5-002 : avec acceptAllDevices, Web Bluetooth ne montre QUE les services listés ici.
+   Services des imprimantes thermiques BLE courantes (MP-xxx, Xprinter, GOOJPRT, PeriPage…). */
+const SERVICES_IMPRIMANTE = ['000018f0-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb',
+  '0000ff00-0000-1000-8000-00805f9b34fb', '0000fee7-0000-1000-8000-00805f9b34fb', '0000ae30-0000-1000-8000-00805f9b34fb',
+  '0000af30-0000-1000-8000-00805f9b34fb', '49535343-fe7d-4ae5-8fa9-9fafd205e455', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+  '0000ff12-0000-1000-8000-00805f9b34fb', '0000fff0-0000-1000-8000-00805f9b34fb'];
+/* P5-004 : l'imprimante choisie est gardée pour la session (plus de sélecteur à chaque ticket). */
+let imprimanteBLE = null;   // {device, ch}
+const pause = ms => new Promise(r=>setTimeout(r, ms));
+async function caracteristiqueImprimante(device){
+  const server = device.gatt.connected ? device.gatt : await device.gatt.connect();
   const services = await server.getPrimaryServices();
   for(const service of services){
-    const chars = await service.getCharacteristics();
-    for(const ch of chars){
-      if(ch.properties.write || ch.properties.writeWithoutResponse){
-        const data = texteVersESCPOS(texte);
-        for(let i=0;i<data.length;i+=180){
-          await ch.writeValueWithoutResponse(data.slice(i,i+180));
-        }
-        return true;
-      }
-    }
+    let chars = [];
+    try{ chars = await service.getCharacteristics(); }catch(e){ continue; }
+    for(const ch of chars) if(ch.properties.writeWithoutResponse || ch.properties.write) return ch;
   }
-  throw new Error('Aucune caractéristique BLE inscriptible trouvée');
+  throw new Error('no-writable-characteristic');
 }
-async function imprimerRawBT(){
-  const texte = window._dernierRecu || document.getElementById('recuTexte').textContent;
-  if(!texte){ toast(t('err_rien_imprimer')); return; }
+/* P5-003 : le mode d'écriture suit ce que la caractéristique accepte ; si un bloc est refusé,
+   on repasse en blocs de 20 octets (MTU BLE par défaut) avec une courte pause. */
+async function envoyerBLE(ch, data){
+  const sansReponse = !!ch.properties.writeWithoutResponse;
+  const ecrire = (b)=> sansReponse ? ch.writeValueWithoutResponse(b) : ch.writeValueWithResponse(b);
+  let taille = 180;
+  for(let i=0; i<data.length; ){
+    const bloc = data.slice(i, i+taille);
+    try{ await ecrire(bloc); i += bloc.length; if(sansReponse) await pause(taille > 20 ? 15 : 8); }
+    catch(e){ if(taille > 20){ taille = 20; await pause(50); continue; } throw e; }
+  }
+}
+async function imprimerESCPOSBluetooth(texte){
+  if(!('bluetooth' in navigator)) throw new Error('no-web-bluetooth');
+  const data = texteVersESCPOS(texte);
+  if(imprimanteBLE){
+    try{
+      if(!imprimanteBLE.device.gatt.connected) imprimanteBLE.ch = await caracteristiqueImprimante(imprimanteBLE.device);
+      await envoyerBLE(imprimanteBLE.ch, data);
+      return true;
+    }catch(e){ console.error(e); imprimanteBLE = null; }
+  }
+  const device = await navigator.bluetooth.requestDevice({acceptAllDevices: true, optionalServices: SERVICES_IMPRIMANTE});
+  const ch = await caracteristiqueImprimante(device);
+  imprimanteBLE = {device, ch};
+  await envoyerBLE(ch, data);
+  return true;
+}
+const estAndroid = () => /Android/i.test(navigator.userAgent || '');
+async function imprimerTexte(texte){
+  if(!texte){ toast(t('err_rien_imprimer')); return false; }
   try{
-    toast(t('info_recherche_imprimante'));
+    if(!imprimanteBLE) toast(t('info_recherche_imprimante'));
     await imprimerESCPOSBluetooth(texte);
     toast(t('toast_ticket_envoye'));
-    return;
+    return true;
   }catch(e){
+    if(e && e.name==='NotFoundError'){ toast(t('impression_annulee')); return false; }   // sélecteur fermé
+    console.error(e);
+    if(!estAndroid()){ toast(t('err_impression_bt')); return false; }
+    // Repli Android : l'appli RawBT reçoit le texte déjà nettoyé.
     const intentUrl = 'intent:#Intent;action=android.intent.action.SEND;' +
       'type=text/plain;package=ru.a402d.rawbtprinter;' +
-      'S.android.intent.extra.TEXT=' + encodeURIComponent(texte) + ';end';
+      'S.android.intent.extra.TEXT=' + encodeURIComponent(texteImprimable(texte)) + ';end';
     try{
       window.location.href = intentUrl;
       setTimeout(()=>{ toast(t('err_rawbt_fallback')); }, 1200);
-    }catch(e2){
-      toast(t('err_impression')+e2.message);
-    }
+    }catch(e2){ toast(t('err_impression')+e2.message); }
+    return false;
   }
 }
+async function imprimerRawBT(){
+  return imprimerTexte(window._dernierRecu || document.getElementById('recuTexte').textContent);
+}
+function texteTestImpression(){
+  const L = largeurTicket();
+  return [...centrerTexte(PARAMETRES.boutiqueNom || 'TAJER', L), '-'.repeat(L), t('test_impression_ligne'),
+    'é è ê à ç ù û ô î - l’article « 12 345,50 »', ...ligneGaucheDroite(t('recu_total'), fmt(12345.5), L), '-'.repeat(L),
+    '1234567890'.repeat(5).slice(0, L)].join('\n') + '\n';
+}
+async function imprimerTest(){ return imprimerTexte(texteTestImpression()); }
 async function partagerRecu(){
   const texte = window._dernierRecu || document.getElementById('recuTexte').textContent;
   if(navigator.share){
@@ -3238,24 +3585,32 @@ async function validerAchat(){
       let montantPaye = parseFloat(document.getElementById('achatMontantPaye').value);
       if(isNaN(montantPaye)) montantPaye=0;
       montantPaye = Math.min(Math.max(0,montantPaye), total);
+      // P2-002 : un reste à payer doit appartenir à un fournisseur, sinon cette dette n'apparaît nulle part.
+      if(!fournisseurId && total - montantPaye > TOL){
+        toast(t('err_fournisseur_requis_credit'));
+        const sel = document.getElementById('achatFournisseur'); if(sel && sel.focus) sel.focus();
+        return;
+      }
 
-      const achat = {id:uid(), date:nowISO(), fournisseurId, items:panierAchat.slice(), total, montantPaye, numero:'A-'+Date.now().toString().slice(-8)};
+      const achat = {id:uid(), date:nowISO(), fournisseurId, items:panierAchat.slice(), total, montantPaye, numero:''};
+      const num = prochainNumero('A', ACHATS, achat.date);
+      achat.numero = num.numero;
 
       // Aggregate deltas per product: a purchase order can hold two lines for
-      // the same product at different prices — each must add its own qty
-      // against the SAME base stock value, and "last line wins" for prixAchat
-      // matches the original sequential-loop behavior exactly.
+      // the same product at different prices — each adds its own qty and value
+      // against the SAME base stock value.
       const deltaParProduit = {};
       for(const l of panierAchat){
-        if(!deltaParProduit[l.produitId]) deltaParProduit[l.produitId] = {qte:0, prixAchat:l.prixAchat};
+        if(!deltaParProduit[l.produitId]) deltaParProduit[l.produitId] = {qte:0, valeur:0};
         deltaParProduit[l.produitId].qte += l.qte;
-        deltaParProduit[l.produitId].prixAchat = l.prixAchat;
+        deltaParProduit[l.produitId].valeur += l.qte * l.prixAchat;
       }
+      // D3 : coût moyen pondéré (avant : le prix de la dernière ligne écrasait le coût).
       const produitsAMaj = Object.keys(deltaParProduit).map(pid=>{
         const p = PRODUITS.find(x=>x.id===pid);
         if(!p) return null;
         const d = deltaParProduit[pid];
-        return Object.assign({}, p, {stock:(p.stock||0)+d.qte, prixAchat:d.prixAchat});
+        return Object.assign({}, p, {stock:(p.stock||0)+d.qte, prixAchat:coutMoyenApresEntree(p.stock||0, p.prixAchat, d.qte, d.valeur)});
       }).filter(Boolean);
 
       const reste = total - montantPaye;
@@ -3266,15 +3621,16 @@ async function validerAchat(){
         ? {id:uid(), date:nowISO(), type:'sortie', montant:montantPaye, motif:t('motif_achat')+' '+achat.numero, lien:{type:'achat', id:achat.id}}
         : null;
 
-      await atomicWrite(['achats','produits','fournisseurs','caisse'], (stores)=>{
+      await atomicWrite(['achats','produits','fournisseurs','caisse','parametres'], (stores)=>{
         stores.achats.put(achat);
+        stores.parametres.put(num.enreg);
         produitsAMaj.forEach(p=> stores.produits.put(p));
         if(fournisseurMaj) stores.fournisseurs.put(fournisseurMaj);
         if(mvt) stores.caisse.put(mvt);
       });
 
       // Commit succeeded — now sync in-memory state to match what's persisted.
-      ACHATS.push(achat);
+      ACHATS.push(achat); NUMEROS = num.enreg;
       produitsAMaj.forEach(pCopy=>{
         const p = PRODUITS.find(x=>x.id===pCopy.id);
         if(p){ p.stock = pCopy.stock; p.prixAchat = pCopy.prixAchat; }
@@ -3295,53 +3651,74 @@ async function validerAchat(){
 }
 
 /* ===================== HISTORIQUE ===================== */
+/* P8-001 : l'historique n'est dessiné QUE si son onglet est visible (sinon marqué « à refaire »),
+   et par pages de HIST_PAGE lignes. Avant : chaque démarrage et chaque opération dessinaient
+   toutes les ventes (60 000 ventes → 360 000 éléments, 32 s au démarrage sur un téléphone). */
+const HIST_PAGE = 50;
 let histTab = 'ventes';
+let histLimite = HIST_PAGE;
+let histAFaire = true;
+let histRechercheTimer = null;
 function switchHistTab(tab){
   histTab = tab;
+  histLimite = HIST_PAGE;
   document.getElementById('histTabVentes').classList.toggle('active', tab==='ventes');
   document.getElementById('histTabAchats').classList.toggle('active', tab==='achats');
-  renderHistorique();
+  renderHistorique(true);
 }
-function renderHistorique(){
+function historiqueVisible(){
+  const v = document.getElementById('view-historique');
+  return !!(v && v.classList.contains('active'));
+}
+function rechercheHistoriqueInput(){
+  clearTimeout(histRechercheTimer);
+  histRechercheTimer = setTimeout(()=>{ histLimite = HIST_PAGE; renderHistorique(true); }, 200);
+}
+function historiquePlus(){
+  histLimite += HIST_PAGE;
+  renderHistorique(true);
+}
+/* Trie du plus récent au plus ancien sans recréer un Date par comparaison. */
+function triesRecents(list){
+  return list.map(d=>[Date.parse(d.date)||0, d]).sort((a,b)=>b[0]-a[0]).map(x=>x[1]);
+}
+function renderHistorique(force){
+  if(!force && !historiqueVisible()){ histAFaire = true; return; }
+  histAFaire = false;
   const card = document.getElementById('historiqueListCard');
   const q = (document.getElementById('historiqueSearch').value||'').toLowerCase().trim();
-  if(histTab==='ventes'){
-    let list = VENTES.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
-    if(q){
-      list = list.filter(v=>{
-        const c = CLIENTS.find(x=>x.id===v.clientId);
-        return v.numero.toLowerCase().includes(q) || (c && c.nom.toLowerCase().includes(q));
-      });
-    }
-    card.innerHTML = list.length ? list.map(v=>{
-      const c = CLIENTS.find(x=>x.id===v.clientId);
-      const retours = RETOURS_VENTE.filter(r=>r.venteId===v.id);
-      const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
-      const st = statutPaiement(v, montantRetour);
-      return `<div class="list-item" onclick="openVenteDetail('${v.id}')" style="cursor:pointer;">
-        <div><div class="name">${esc(v.numero)} ${c?'· '+esc(c.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(v.date)}</div></div>
-        <div class="amount">${fmtH(v.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
-      </div>`;
-    }).join('') : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>' : '<div class="empty">'+t('empty_ventes_hist')+'</div>');
-  } else {
-    let list = ACHATS.slice().sort((a,b)=>new Date(b.date)-new Date(a.date));
-    if(q){
-      list = list.filter(a=>{
-        const f = FOURNISSEURS.find(x=>x.id===a.fournisseurId);
-        return a.numero.toLowerCase().includes(q) || (f && f.nom.toLowerCase().includes(q));
-      });
-    }
-    card.innerHTML = list.length ? list.map(a=>{
-      const f = FOURNISSEURS.find(x=>x.id===a.fournisseurId);
-      const retours = RETOURS_ACHAT.filter(r=>r.achatId===a.id);
-      const montantRetour = retours.reduce((s,r)=>s+r.montant,0);
-      const st = statutPaiement(a, montantRetour);
-      return `<div class="list-item" onclick="openAchatDetail('${a.id}')" style="cursor:pointer;">
-        <div><div class="name">${esc(a.numero)} ${f?'· '+esc(f.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(a.date)}</div></div>
-        <div class="amount">${fmtH(a.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
-      </div>`;
-    }).join('') : '<div class="empty">'+t('empty_achats_hist')+'</div>';
+  const ventes = histTab==='ventes';
+  const docs = ventes ? VENTES : ACHATS;
+  const tiers = new Map((ventes ? CLIENTS : FOURNISSEURS).map(x=>[x.id, x]));
+  const cleTiers = ventes ? 'clientId' : 'fournisseurId';
+  const retours = new Map();
+  for(const r of (ventes ? RETOURS_VENTE : RETOURS_ACHAT)){
+    const k = ventes ? r.venteId : r.achatId;
+    retours.set(k, (retours.get(k)||0) + (r.montant||0));
   }
+  let list = docs;
+  if(q){
+    list = list.filter(d=>{
+      const x = tiers.get(d[cleTiers]);
+      return String(d.numero||'').toLowerCase().includes(q) || (x && String(x.nom||'').toLowerCase().includes(q));
+    });
+  }
+  list = triesRecents(list);
+  const ouvrir = ventes ? 'openVenteDetail' : 'openAchatDetail';
+  const lignes = list.slice(0, histLimite).map(d=>{
+    const x = tiers.get(d[cleTiers]);
+    const montantRetour = retours.get(d.id)||0;
+    const st = statutPaiement(d, montantRetour);
+    return `<div class="list-item" onclick="${ouvrir}('${d.id}')" style="cursor:pointer;">
+        <div><div class="name">${esc(d.numero)} ${x?'· '+esc(x.nom):''} <span class="pill ${st.cls}">${st.label}</span> ${montantRetour>0?'<span class="pill warn">'+t('pill_retour')+'</span>':''}</div><div class="meta">${dateFR(d.date)}</div></div>
+        <div class="amount">${fmtH(d.total)}${montantRetour>0?' <span class="meta neg" style="font-weight:700;">(-'+fmtH(montantRetour)+')</span>':''}</div>
+      </div>`;
+  }).join('');
+  const reste = list.length - Math.min(list.length, histLimite);
+  const plus = reste > 0
+    ? `<button type="button" class="btn outline block" id="btnHistoriquePlus" style="margin-top:8px;" onclick="historiquePlus()">${t('afficher_plus')} (${reste})</button>` : '';
+  card.innerHTML = list.length ? lignes + plus
+    : (q ? '<div class="empty">'+t('aucun_resultat')+' "'+esc(q)+'"</div>' : '<div class="empty">'+t(ventes ? 'empty_ventes_hist' : 'empty_achats_hist')+'</div>');
 }
 
 /* ===================== CAISSE ===================== */
@@ -3395,8 +3772,22 @@ function totalFondsRoulementAjoute(){
 function totalFondsRoulementRetire(){
   return CAISSE.filter(m=>m.categorie==='fonds_roulement_retrait').reduce((s,m)=>s+m.montant,0);
 }
+/* D5 (11/12/2026) : l'ancien fonds (argent déjà dans la caisse au départ) COMPTE dans le solde :
+   solde = fonds de départ + Σ entrées − Σ sorties = ce qu'il y a physiquement dans le tiroir. */
 function soldeCaisseActuel(){
-  return CAISSE.filter(m=>m.categorie!=='solde_initial').reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0);
+  return arr(CAISSE.reduce((s,m)=> s + (m.type==='entree'? m.montant : -m.montant), 0));
+}
+function verifierAvisFondsCaisse(){
+  const el = document.getElementById('avisFondsCaisse');
+  if(!el) return;
+  const fonds = CAISSE.filter(m=>m.categorie==='solde_initial').reduce((s,m)=>s+m.montant, 0);
+  if(!(fonds > 0) || PARAMETRES.avisFondsCaisseVu || !ecritureAutorisee){ el.classList.remove('show'); return; }
+  document.getElementById('avisFondsCaisseTexte').textContent = t('avis_fonds_caisse')+' '+fmt(fonds)+'.';
+  el.classList.add('show');
+}
+async function fermerAvisFondsCaisse(){
+  document.getElementById('avisFondsCaisse').classList.remove('show');
+  try{ await sauverParametres({avisFondsCaisseVu:true}); }catch(e){ console.error(e); }
 }
 let historiqueCaisseOuvert = false;
 function toggleHistoriqueCaisse(){
@@ -3480,6 +3871,114 @@ async function exporterDonnees(){
   if(ecritureAutorisee){ try{ await sauverParametres({derniereSauvegarde: nowISO()}); }catch(e){ console.error(e); } }
   verifierRappelSauvegarde(); afficherEtatSauvegarde();
 }
+/* ===== Sauvegarde automatique (activée/désactivée par l'utilisateur) =====
+   Une fois par jour (au premier usage de la journée, s'il y a des données) :
+   - si le navigateur permet de choisir un dossier (File System Access), un fichier
+     tajer-auto-AAAA-MM-JJ.json y est écrit et seuls les 7 derniers sont gardés ;
+   - sinon le fichier est téléchargé (dossier Téléchargements).
+   Le dossier choisi est un réglage de CET appareil (jamais exporté). */
+const SAUVEGARDE_AUTO_GARDER = 7;
+const ID_DOSSIER_SAUVEGARDE = 'dossierSauvegarde';
+let dossierSauvegarde = null;      // FileSystemDirectoryHandle
+let sauvegardeAutoEnCours = false;
+const dossierPossible = () => typeof window.showDirectoryPicker === 'function';
+async function chargerDossierSauvegarde(){
+  try{
+    const r = await new Promise((resolve, reject)=>{
+      const req = txStore('parametres').get(ID_DOSSIER_SAUVEGARDE);
+      req.onsuccess = ()=>resolve(req.result); req.onerror = ()=>reject(req.error);
+    });
+    dossierSauvegarde = r && r.handle || null;
+  }catch(e){ dossierSauvegarde = null; }
+}
+async function enregistrerDossierSauvegarde(handle){
+  dossierSauvegarde = handle;   // au pire valable pour cette session si le navigateur refuse de le garder
+  try{ await commit(handle ? {puts:{parametres:[{id:ID_DOSSIER_SAUVEGARDE, handle}]}} : {dels:{parametres:[ID_DOSSIER_SAUVEGARDE]}}); }
+  catch(e){ console.error(e); }
+}
+async function permissionDossier(demander){
+  if(!dossierSauvegarde) return false;
+  try{
+    const o = {mode:'readwrite'};
+    if((await dossierSauvegarde.queryPermission(o))==='granted') return true;
+    return demander ? (await dossierSauvegarde.requestPermission(o))==='granted' : false;
+  }catch(e){ return false; }
+}
+function nomSauvegardeAuto(){
+  const d = new Date();
+  return 'tajer-auto-'+d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+'.json';
+}
+function sauvegardeAutoDue(){
+  if(!PARAMETRES.sauvegardeAuto || !ecritureAutorisee || !aDesDonnees()) return false;
+  const d = PARAMETRES.derniereSauvegardeAuto && new Date(PARAMETRES.derniereSauvegardeAuto);
+  if(!d || isNaN(d)) return true;
+  const auj = new Date(); auj.setHours(0,0,0,0);
+  return d < auj;                                   // une fois par jour calendaire
+}
+async function ecrireDansDossier(nom, texte){
+  const f = await dossierSauvegarde.getFileHandle(nom, {create:true});
+  const w = await f.createWritable();
+  await w.write(texte); await w.close();
+  // Rotation : garder les SAUVEGARDE_AUTO_GARDER derniers fichiers automatiques.
+  const noms = [];
+  for await (const [n, h] of dossierSauvegarde.entries()) if(h.kind==='file' && /^tajer-auto-\d{4}-\d{2}-\d{2}\.json$/.test(n)) noms.push(n);
+  noms.sort().reverse();
+  for(const n of noms.slice(SAUVEGARDE_AUTO_GARDER)){ try{ await dossierSauvegarde.removeEntry(n); }catch(e){} }
+}
+async function lancerSauvegardeAuto(force){
+  if(sauvegardeAutoEnCours) return false;
+  if(!force && !sauvegardeAutoDue()) return false;
+  sauvegardeAutoEnCours = true;
+  try{
+    const nom = nomSauvegardeAuto();
+    if(PARAMETRES.sauvegardeAutoMode==='dossier' && dossierSauvegarde){
+      if(!await permissionDossier(false)){ afficherSauvegardeAutoInfo(true); return false; }   // il faudra un geste : bouton « Autoriser »
+      await ecrireDansDossier(nom, JSON.stringify(donneesExport(), null, 2));
+    } else {
+      telechargerJSON(donneesExport(), nom);
+    }
+    const maintenant = nowISO();
+    await sauverParametres({derniereSauvegardeAuto: maintenant, derniereSauvegarde: maintenant});
+    verifierRappelSauvegarde(); afficherEtatSauvegarde(); afficherSauvegardeAutoInfo();
+    return true;
+  }catch(e){
+    console.error(e); toast(t('err_sauvegarde_auto')); return false;
+  }finally{ sauvegardeAutoEnCours = false; }
+}
+async function basculerSauvegardeAuto(actif){
+  let mode = 'telechargement';
+  if(actif && dossierPossible()){
+    try{
+      const h = await window.showDirectoryPicker({id:'tajer-sauvegardes', mode:'readwrite', startIn:'documents'});
+      await enregistrerDossierSauvegarde(h); mode = 'dossier';
+    }catch(e){ if(e && e.name!=='AbortError') console.error(e); }
+  }
+  if(!await essayerParametres({sauvegardeAuto: !!actif, sauvegardeAutoMode: mode})){ afficherSauvegardeAutoInfo(); return; }
+  if(actif){ await lancerSauvegardeAuto(true); toast(t('toast_sauvegarde_auto_on')); }
+  else toast(t('toast_sauvegarde_auto_off'));
+  afficherSauvegardeAutoInfo();
+}
+async function autoriserDossierSauvegarde(){
+  if(await permissionDossier(true)) await lancerSauvegardeAuto(true);
+  afficherSauvegardeAutoInfo();
+}
+function afficherSauvegardeAutoInfo(permissionManquante){
+  const cb = document.getElementById('paramSauvegardeAuto');
+  const info = document.getElementById('sauvegardeAutoInfo');
+  const btn = document.getElementById('btnAutoriserDossier');
+  if(!cb || !info) return;
+  cb.checked = !!PARAMETRES.sauvegardeAuto;
+  let txt = t('sauvegarde_auto_desc');
+  if(PARAMETRES.sauvegardeAuto){
+    txt = PARAMETRES.sauvegardeAutoMode==='dossier' && dossierSauvegarde
+      ? t('sauvegarde_auto_dossier')+' « '+(dossierSauvegarde.name||'')+' »' : t('sauvegarde_auto_telechargement');
+    const d = PARAMETRES.derniereSauvegardeAuto;
+    txt += ' · '+t('sauvegarde_auto_derniere')+' '+(d ? dateFR(d) : t('sauvegarde_jamais'));
+  }
+  info.textContent = txt;
+  if(btn) btn.style.display = (PARAMETRES.sauvegardeAuto && permissionManquante) ? 'block' : 'none';
+}
+
 /* P1-002 : secours quand le chargement a échoué — chaque store lu séparément, ce qui est
    lisible est téléchargé (lecture seule, rien n'est écrit). */
 async function exporterLisible(){
@@ -3516,7 +4015,8 @@ const VALIDATEURS = {
 const LIGNE_VENTE = {produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos', prixAchat:'num?', qteRetournee:'pos?', unite:'txt?'};
 const LIGNE_ACHAT = {produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos', qteRetournee:'pos?', unite:'txt?'};
 const SCHEMAS_IMPORT = {
-  produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?'},
+  produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?',
+    ajustements:{'?':true, date:'date', delta:'num?', avant:'num?', apres:'num?', motif:'txt?'}},
   clients: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
   fournisseurs: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
   ventes: {id:'id', date:'date', clientId:'ref', vendeurId:'ref', items:LIGNE_VENTE, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', payeParAvoir:'pos?', montantCompense:'pos?', numero:'numero', mode:'txt?'},
@@ -3531,7 +4031,10 @@ const PARAMETRES_IMPORT = {
   vibration: v => typeof v==='boolean', multiVendeur: v => typeof v==='boolean',
   theme: v => ['clair','sombre','auto'].includes(v), devise: v => typeof v==='string' && v.length <= 12,
   seuilDefaut: v => num(v) && v >= 0, langue: v => v==='fr' || v==='en',
-  versionDonnees: v => Number.isInteger(v) && v >= 3 && v <= VERSION_DONNEES
+  versionDonnees: v => Number.isInteger(v) && v >= 3 && v <= VERSION_DONNEES,
+  boutiqueNom: v => typeof v==='string' && v.length <= 40, boutiqueAdresse: v => typeof v==='string' && v.length <= 80,
+  boutiqueTel: v => typeof v==='string' && v.length <= 40, ticketPied: v => typeof v==='string' && v.length <= 80,
+  ticketLargeur: v => v===32 || v===48, ticketEncodage: v => ['ascii','cp858','cp1252'].includes(v)
 };
 function parametresImportes(p){
   const out = {};
@@ -3548,6 +4051,7 @@ function validerSchemaImport(data){
   const verifierObjet = (o, schema, chemin) => {
     if(!o || typeof o!=='object' || Array.isArray(o)){ err(chemin, 'import_err_objet'); return; }
     for(const [champ, regle] of Object.entries(schema)){
+      if(champ==='?') continue;
       const v = o[champ], c = chemin+'.'+champ;
       if(regle==='lien'){
         if(v==null) continue;
@@ -3557,6 +4061,7 @@ function validerSchemaImport(data){
         if(v.repartition!=null && (typeof v.repartition!=='object' || Array.isArray(v.repartition)
           || !Object.entries(v.repartition).every(([k, x])=> ID_OK.test(k) && VALIDATEURS.pos(x)))) err(c+'.repartition', 'import_err_type');
       } else if(typeof regle==='object'){
+        if(regle['?'] && v==null) continue;                       // tableau facultatif (ex. ajustements)
         if(!Array.isArray(v)){ err(c, 'import_err_tableau'); continue; }
         v.forEach((ligne, i)=> verifierObjet(ligne, regle, c+'['+i+']'));
       } else if(!VALIDATEURS[regle](v)){
@@ -3574,13 +4079,18 @@ function validerSchemaImport(data){
   else if(p && p.versionDonnees!=null && !(Number.isInteger(p.versionDonnees) && p.versionDonnees <= VERSION_DONNEES)) err('parametres.versionDonnees', 'import_err_version');
   return erreurs;
 }
+function resumeImport(data){
+  const n = k => Array.isArray(data[k]) ? data[k].length : 0;
+  const d = data.exporteLe && !isNaN(new Date(data.exporteLe)) ? dateFR(data.exporteLe) : '?';
+  return t('import_resume')
+    .replace('{date}', d).replace('{v}', n('ventes')).replace('{a}', n('achats')).replace('{c}', n('clients')).replace('{p}', n('produits'))
+    .replace('{vl}', VENTES.length).replace('{cl}', CLIENTS.length).replace('{pl}', PRODUITS.length)
+    + (aDesDonnees() ? '\n\n'+t('import_copie_avant') : '');
+}
 const aDesDonnees = () => [PRODUITS, CLIENTS, FOURNISSEURS, VENTES, ACHATS, CAISSE, RETOURS_VENTE, RETOURS_ACHAT, VENDEURS].some(a=>a.length);
 async function importerDonnees(evt){
   const file = evt.target.files[0];
   if(!file) return;
-  if(!confirm(t('confirm_import'))){
-    evt.target.value=''; return;
-  }
   let data;
   try{ data = JSON.parse(await file.text()); }
   catch(e){ toast(t('err_fichier_invalide')+t('import_err_json')); evt.target.value=''; return; }
@@ -3590,6 +4100,11 @@ async function importerDonnees(evt){
     toast(t('err_fichier_invalide')+erreurs.slice(0,3).join(' · '));
     evt.target.value='';
     return;
+  }
+  // P0-008 : l'utilisateur voit CE QU'IL importe et CE QU'IL remplace avant de confirmer
+  // (ouvrir un .json avec l'app déclenche aussi cet import).
+  if(!confirm(resumeImport(data))){
+    evt.target.value=''; return;
   }
 
   // Filet de sécurité : copie des données actuelles téléchargée AVANT de les remplacer.
@@ -3606,7 +4121,7 @@ async function importerDonnees(evt){
   const params = parametresImportes(data.parametres);
   const nouveauxParams = Object.assign({}, data.parametres ? Object.assign({}, PARAMETRES_DEFAUT, params) : PARAMETRES,
     {id:'parametres', versionDonnees: params.versionDonnees || 3});
-  if(PARAMETRES.derniereSauvegarde) nouveauxParams.derniereSauvegarde = PARAMETRES.derniereSauvegarde;
+  for(const k of ['derniereSauvegarde','avisFondsCaisseVu','derniereSauvegardeAuto','sauvegardeAuto','sauvegardeAutoMode','centimesV1']) if(PARAMETRES[k]!=null) nouveauxParams[k] = PARAMETRES[k];   // état local de cet appareil
   let ecrit = false;
   await exclusif(async ()=>{
     try{
@@ -3667,18 +4182,19 @@ function debutPeriode(p){
   }
   return new Date(0);
 }
+/* P2-006 : fin EXCLUSIVE = minuit (local) du lendemain du jour choisi ; sinon « maintenant » inclus. */
 function finPeriode(p){
   if(p==='perso'){
     const v = document.getElementById('persoDateFin').value;
-    return v ? new Date(v+'T23:59:59') : new Date();
+    if(v){ const f = new Date(v+'T00:00:00'); f.setDate(f.getDate()+1); return f; }
   }
-  return new Date();
+  return new Date(Date.now() + 1);
 }
 function renderBilan(){
   const debut = debutPeriode(periodeActuelle);
   const fin = finPeriode(periodeActuelle);
-  const ventesPeriode = VENTES.filter(v=> { const d=new Date(v.date); return d >= debut && d <= fin; });
-  const totalVentes = ventesPeriode.reduce((s,v)=> s + (v.total - montantRetourneVente(v.id)), 0);
+  const ventesPeriode = VENTES.filter(v=> { const d=new Date(v.date); return d >= debut && d < fin; });
+  const totalVentes = ventesPeriode.reduce((s,v)=> s + venteNette(v), 0);
   const benefice = ventesPeriode.reduce((s,v)=> s + v.items.filter(l=>l.produitId).reduce((ss,l)=> ss + (l.prixVente - (l.prixAchat||0))*(l.qte - (l.qteRetournee||0)), 0), 0);
   const totalCredits = CLIENTS.reduce((s,c)=>s+(c.solde||0),0);
 
@@ -3741,7 +4257,7 @@ function calculerDonneesGraph(mode){
       const finJour = new Date(jour); finJour.setHours(23,59,59,999);
       const ventesJour = VENTES.filter(v=>{ const d=new Date(v.date); return d>=jour && d<=finJour; });
       labels.push(jour.toLocaleDateString((PARAMETRES.langue==='en')?'en-US':'fr-FR',{weekday:'short'}));
-      values.push(ventesJour.reduce((s,v)=>s+v.total,0));
+      values.push(ventesJour.reduce((s,v)=>s+venteNette(v),0));
       counts.push(ventesJour.length);
     }
   } else {
@@ -3756,7 +4272,7 @@ function calculerDonneesGraph(mode){
       const fin = new Date(now.getFullYear(), now.getMonth(), jourFin, 23,59,59,999);
       const ventesTranche = VENTES.filter(v=>{ const d=new Date(v.date); return d>=debut && d<=fin; });
       labels.push('S'+(s+1));
-      values.push(ventesTranche.reduce((s2,v)=>s2+v.total,0));
+      values.push(ventesTranche.reduce((s2,v)=>s2+venteNette(v),0));
       counts.push(ventesTranche.length);
     }
   }
@@ -4212,6 +4728,7 @@ async function init(){
       getAll('produits'), getAll('clients'), getAll('fournisseurs'), getAll('ventes'), getAll('achats'), getAll('caisse'), getAll('retoursVente'), getAll('retoursAchat'), getAll('vendeurs')
     ]);
     await chargerParametres(true);
+    await chargerNumeros();
   }catch(e){
     // P1-002 : chargement incomplet → AUCUNE écriture (ni migration, ni paramètres par défaut
     // par-dessus les vrais). Écran bloquant : recharger, ou exporter ce qui est lisible.
@@ -4223,15 +4740,20 @@ async function init(){
     return;
   }
   try{ await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
+  try{ await normaliserCentimesExistants(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
   await chargerLangue(PARAMETRES.langue || 'fr');
   document.documentElement.lang = PARAMETRES.langue || 'fr';
+  // applyTranslations dessine déjà sélecteurs, bilan, graphique et widgets (P8-001 : pas deux fois).
   rendreSansBloquer([
-    applyTranslations, remplirSelectProduits, remplirSelectFournisseurs, remplirSelectVendeurs,
-    resetPaiementVente, tickClock, renderBilan, renderVentesChart, renderHomeWidgets, appliquerVisibiliteVendeur,
+    applyTranslations, resetPaiementVente, tickClock, appliquerVisibiliteVendeur,
     ()=>{ document.getElementById('venteDateHeure').value = auMaintenantLocal(); }
   ]);
 
   plateformeInit();
+  try{ verifierAvisFondsCaisse(); }catch(e){ console.error(e); }
+  try{ await chargerDossierSauvegarde(); afficherSauvegardeAutoInfo(); }catch(e){ console.error(e); }
+  setTimeout(()=>{ lancerSauvegardeAuto().catch(e=>console.error(e)); }, 2000);
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') lancerSauvegardeAuto().catch(e=>console.error(e)); });
   (window.requestIdleCallback || (f=>setTimeout(f, 1500)))(()=>{ try{ majBadgeIntegrite(verifierIntegrite()); }catch(e){ console.error(e); } });
 
   masquerChargement();
