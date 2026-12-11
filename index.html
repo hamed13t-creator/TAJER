@@ -272,6 +272,7 @@
     background:var(--card); border:2px solid var(--red); border-radius:12px; padding:12px; box-shadow:0 6px 18px rgba(0,0,0,.3); }
   .mode-secours.show{ display:block; }
   .mode-secours .meta{ color:var(--text); font-weight:700; }
+  .mode-secours.rappel{ border-color:var(--amber); }
   @media (prefers-reduced-motion: reduce){ *,*::before,*::after{ animation-duration:.01ms !important; animation-iteration-count:1 !important; transition-duration:.01ms !important; } }
 </style>
 </head>
@@ -573,6 +574,7 @@
         <button class="btn outline" data-i18n="importer" onclick="document.getElementById('importFile').click()">⬆️ Importer</button>
       </div>
       <input type="file" id="importFile" accept="application/json" style="display:none;" onchange="importerDonnees(event)">
+      <div class="meta" id="etatSauvegarde" style="margin-top:10px;"></div>
     </div>
 
     <h2 class="title" style="margin-top:16px;" data-i18n="integrite_titre">Intégrité des données</h2>
@@ -1006,6 +1008,8 @@
     <div class="name" id="ongletInactifTitre" data-i18n="onglet_inactif_titre">TAJER est ouvert ailleurs</div>
     <div class="meta" id="ongletInactifTexte" style="margin:8px 0 14px;"></div>
     <button class="btn amber block" id="btnUtiliserIci" data-i18n="utiliser_ici" onclick="utiliserIci()">Utiliser ici</button>
+    <button class="btn amber block" id="btnRecharger" data-i18n="recharger" onclick="location.reload()" style="display:none;">Recharger</button>
+    <button class="btn outline block" id="btnExporterLisible" data-i18n="exporter_lisible" onclick="exporterLisible()" style="display:none; margin-top:8px;">Exporter ce qui est lisible</button>
   </div>
 </div>
 
@@ -1015,6 +1019,15 @@
     <button class="btn amber sm" data-i18n="exporter" onclick="exporterDonnees()">⬇️ Exporter (JSON)</button>
     <button class="btn outline sm" data-i18n="integrite_verifier" onclick="verifierDepuisSecours()">🩺 Vérifier</button>
     <button class="btn outline sm" data-i18n="fermer" onclick="document.getElementById('modeSecours').classList.remove('show')">Fermer</button>
+  </div>
+</div>
+
+<div class="mode-secours rappel" id="rappelSauvegarde" role="status">
+  <div class="meta">💾 <span id="rappelSauvegardeDerniere"></span></div>
+  <div class="meta" id="rappelSauvegardeTexte" style="font-weight:600; margin-top:4px;"></div>
+  <div class="row" style="margin-top:8px; justify-content:flex-start;">
+    <button class="btn amber sm" data-i18n="exporter" onclick="exporterDonnees()">⬇️ Exporter (JSON)</button>
+    <button class="btn outline sm" data-i18n="plus_tard" onclick="reporterRappelSauvegarde()">Plus tard</button>
   </div>
 </div>
 
@@ -1048,21 +1061,27 @@ function migrerStructure(d, ancienne){
   for(const s of STORES) if(!d.objectStoreNames.contains(s)) d.createObjectStore(s, {keyPath:'id'});
   // v4+ : ajouter ici les prochaines étapes (ex. index date/clientId, phase D).
 }
+let ongletBloque = false;
 function openDB(){
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => migrerStructure(e.target.result, e.oldVersion);
     req.onsuccess = (e) => {
       db = e.target.result;
+      // P1-007 : une version plus récente ouvre la base ailleurs. On ferme, on coupe
+      // les écritures et on bloque l'écran : plus aucune action ne peut échouer en silence.
       db.onversionchange = () => {
-        db.close();
-        toast(t('err_maj_dispo'));
+        ecritureAutorisee = false;
+        try{ db.close(); }catch(e){}
+        afficherOngletInactif('maj');
       };
+      if(ongletBloque){ ongletBloque = false; document.getElementById('ongletInactif').classList.remove('show'); }
       resolve(db);
     };
     req.onerror = (e) => reject(e);
     req.onblocked = () => {
-      toast(t('err_fermer_onglets'));
+      ongletBloque = true;
+      afficherOngletInactif('bloque');
     };
   });
 }
@@ -1108,13 +1127,20 @@ function atomicWrite(storeNames, opsFn){
     const stores = {};
     storeNames.forEach(name => stores[name] = tx.objectStore(name));
     tx.oncomplete = () => resolve();
-    tx.onerror = (e) => { e.preventDefault && e.preventDefault(); reject(tx.error); };
+    // P1-003 : PAS de preventDefault() — une requête en échec doit annuler TOUTE la transaction.
+    tx.onerror = (e) => { reject((e && e.target && e.target.error) || tx.error); };
     tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
     try{ opsFn(stores); }
     catch(err){ try{ tx.abort(); }catch(e2){} reject(err); }
   });
 }
-function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
+/* P1-015 : identifiant aléatoire 122 bits (UUID v4) ; repli : 16 octets crypto. */
+function uid(){
+  const c = window.crypto;
+  if(c && typeof c.randomUUID==='function') return c.randomUUID();
+  if(c && c.getRandomValues) return Array.from(c.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
+  return Date.now().toString(36)+Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+}
 
 /* ===================== ETAT GLOBAL ===================== */
 let PRODUITS=[], CLIENTS=[], FOURNISSEURS=[], VENTES=[], ACHATS=[], CAISSE=[], RETOURS_VENTE=[], RETOURS_ACHAT=[], VENDEURS=[];
@@ -1138,7 +1164,7 @@ let PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT);
    Un échec = aucune donnée modifiée, ni en base ni en mémoire. */
 const EPS = 1e-9;
 const ETAT_STORES = {produits:()=>PRODUITS, clients:()=>CLIENTS, fournisseurs:()=>FOURNISSEURS, ventes:()=>VENTES,
-  achats:()=>ACHATS, caisse:()=>CAISSE, retoursVente:()=>RETOURS_VENTE, retoursAchat:()=>RETOURS_ACHAT};
+  achats:()=>ACHATS, caisse:()=>CAISSE, retoursVente:()=>RETOURS_VENTE, retoursAchat:()=>RETOURS_ACHAT, vendeurs:()=>VENDEURS};
 const cloner = o => typeof structuredClone==='function' ? structuredClone(o) : JSON.parse(JSON.stringify(o));
 function remplacerEnPlace(cible, src){
   for(const k of Object.keys(cible)) if(!(k in src)) delete cible[k];
@@ -1171,6 +1197,13 @@ async function commit({puts={}, dels={}}){
     if(!arr) continue;
     for(const id of dels[n]){ const i = arr.findIndex(x=>x.id===id); if(i>=0) arr.splice(i, 1); }
   }
+}
+/* P1-005 : écriture « simple » (un objet) par le même moteur : copie → une transaction →
+   mémoire mise à jour seulement après succès. Échec = message, rien de modifié. */
+async function ecrireSur(construirePlan){
+  const b = brouillon();
+  try{ construirePlan(b); await commit(b.plan()); return true; }
+  catch(e){ console.error(e); toast(t('err_operation_echouee')); return false; }
 }
 const DOC = {
   vente:{ store:'ventes', liste:()=>VENTES, retStore:'retoursVente', retours:()=>RETOURS_VENTE, cleRet:'venteId',
@@ -1254,45 +1287,61 @@ function planAjoutLigne(K, doc, ligne){
   majSoldeTiers(b, K, doc, montant);
   return {plan:b.plan()};
 }
-/* Moteur de paiement (A3) : ciblé sur un document, ou FIFO sur les plus
-   anciens documents ouverts. Montant borné au reste dû. */
+/* D4 (décision du 11/12/2026) : un règlement non ciblé — ou l'avoir d'un retour — solde
+   d'abord la dette la PLUS ANCIENNE : l'ancienne dette (soldeInitial), puis les documents
+   ouverts du plus ancien au plus récent. Renvoie {initial, repartition:{docId:montant}, touches}. */
+function imputerDette(b, K, x, montant, exclureDocId){
+  const xc = b.get(K.tiersStore, x);
+  let restant = montant;
+  const initial = Math.min(restant, Math.max(0, xc.soldeInitial||0));
+  if(initial > 0){ xc.soldeInitial = (xc.soldeInitial||0) - initial; restant -= initial; }
+  const repartition = {}, touches = [];
+  const ouverts = K.liste().filter(d=>d[K.cleTiers]===x.id && d.id!==exclureDocId && soldeRestantDoc(K, d) > EPS)
+    .sort((a,c)=> new Date(a.date) - new Date(c.date));
+  for(const d of ouverts){
+    if(restant <= EPS) break;
+    const alloc = Math.min(restant, soldeRestantDoc(K, d));
+    if(!(alloc > 0)) continue;
+    const dc = b.get(K.store, d);
+    dc.montantPaye = (dc.montantPaye||0) + alloc;
+    repartition[d.id] = alloc;
+    restant -= alloc;
+    touches.push(d.numero);
+  }
+  // Reste éventuel (documents paraissant ouverts à tort, ex. P1-001) : imputé sur le solde seul.
+  return {initial, repartition, touches, nonImpute: restant > EPS ? restant : 0};
+}
+/* Moteur de paiement (A3) : ciblé sur un document, ou ancienne dette d'abord puis FIFO (D4).
+   Montant borné au reste dû. Le mouvement de caisse garde la répartition exacte (C1). */
 function planPaiement(K, tiersId, montantSaisi, docIdCible){
   const x = K.tiers().find(y=>y.id===tiersId);
   if(!x) return {err:'err_montant'};
   let montant = parseFloat(montantSaisi);
   if(!(montant > 0)) return {err:'err_montant'};
-  const b = brouillon(), touches = [];
+  const b = brouillon();
+  let touches = [], repartition = {}, initial = 0;
   if(docIdCible){
     const d = K.liste().find(y=>y.id===docIdCible);
     if(!d) return {err:'err_montant'};
     montant = Math.min(montant, soldeRestantDoc(K, d));
     if(!(montant > 0)) return {err:'err_montant'};
     b.get(K.store, d).montantPaye = (d.montantPaye||0) + montant;
-    touches.push(d.numero);
+    touches.push(d.numero); repartition[d.id] = montant;
   } else {
     montant = Math.min(montant, x.solde||0);
     if(!(montant > 0)) return {err:'err_montant'};
-    let restant = montant;
-    const ouverts = K.liste().filter(d=>d[K.cleTiers]===tiersId && soldeRestantDoc(K, d) > 0)
-      .sort((a,c)=> new Date(a.date) - new Date(c.date));
-    for(const d of ouverts){
-      if(restant <= 0) break;
-      const alloc = Math.min(restant, soldeRestantDoc(K, d));
-      if(alloc <= 0) continue;
-      b.get(K.store, d).montantPaye = (d.montantPaye||0) + alloc;
-      restant -= alloc;
-      touches.push(d.numero);
-    }
-    // Reliquat non imputé à un document = remboursement de l'ancienne dette.
-    if(restant > EPS){ const xc = b.get(K.tiersStore, x); xc.soldeInitial = Math.max(0, (xc.soldeInitial||0) - restant); }
+    ({touches, repartition, initial} = imputerDette(b, K, x, montant, null));
   }
   b.get(K.tiersStore, x).solde = Math.max(0, (x.solde||0) - montant);
   const motif = t(K.motifPaiement)+' - '+x.nom+(touches.length ? ' ('+touches.join(', ')+')' : '');
-  b.ajouter('caisse', {id:uid(), date:nowISO(), type:K.sensCaisse, montant, motif, lien:{type:K.lienTiers, id:x.id, [K.lienListe]:touches}});
+  const lien = {type:K.lienTiers, id:x.id, [K.lienListe]:touches, repartition};
+  if(initial > 0) lien.initial = initial;
+  b.ajouter('caisse', {id:uid(), date:nowISO(), type:K.sensCaisse, montant, motif, lien});
   return {plan:b.plan(), montant};
 }
-/* Retour (A3) : annule d'abord la dette ouverte du document, puis rembourse
-   le surplus via un mouvement de caisse. Stock : ne passe jamais sous zéro. */
+/* Retour (A3 + D4) : annule d'abord la dette ouverte du document ; le surplus (avoir)
+   solde ensuite les AUTRES dettes du même tiers (ancienne dette puis documents, D4) ;
+   seul le reste est remboursé en caisse. Stock : ne passe jamais sous zéro. */
 function planRetour(K, doc, qtes){
   let montantRetour = 0;
   const sel = [];
@@ -1316,15 +1365,36 @@ function planRetour(K, doc, qtes){
     if(eStock) return eStock;
   }
   const detteAnnulee = Math.min(montantRetour, soldeRestantDoc(K, doc));   // retours existants seulement
-  const rembourse = montantRetour - detteAnnulee;
+  const surplus = montantRetour - detteAnnulee;
   if(detteAnnulee > 0) majSoldeTiers(b, K, doc, -detteAnnulee);
-  if(rembourse > 0){
-    d.montantRembourse = (d.montantRembourse||0) + rembourse;
+  // D4 : l'avoir solde les autres dettes du tiers avant tout remboursement en caisse.
+  let compense = 0, imputation = null;
+  const x = doc[K.cleTiers] && K.tiers().find(y=>y.id===doc[K.cleTiers]);
+  if(surplus > EPS && x){
+    const xc = b.get(K.tiersStore, x);
+    const autreDette = Math.max(0, xc.solde||0);   // solde après annulation de la dette du document
+    compense = Math.min(surplus, autreDette);
+    if(compense > EPS){
+      imputation = imputerDette(b, K, x, compense, doc.id);
+      xc.solde = Math.max(0, (xc.solde||0) - compense);
+    } else compense = 0;
+  }
+  const rembourse = surplus - compense;
+  if(surplus > EPS) d.montantRembourse = (d.montantRembourse||0) + surplus;
+  if(compense > 0) d.montantCompense = (d.montantCompense||0) + compense;
+  if(imputation) for(const [id, v] of Object.entries(imputation.repartition)){
+    const dc = b.get(K.store, K.liste().find(y=>y.id===id));
+    dc.payeParAvoir = (dc.payeParAvoir||0) + v;
+  }
+  if(rembourse > EPS){
     b.ajouter('caisse', {id:uid(), date:nowISO(), type:inverseCaisse(K.sensCaisse), montant:rembourse,
       motif:t(K.motifRetour)+' '+doc.numero, lien:{type:K.lienRetour, id:doc.id}});
   }
-  b.ajouter(K.retStore, {id:uid(), date:nowISO(), [K.cleRet]:doc.id, [K.cleTiers]:doc[K.cleTiers], items:lignes, montant:montantRetour});
-  return {plan:b.plan(), montant:montantRetour, confirmer:t(K.confirmRetour)+fmt(montantRetour)+t('confirm_retour_suite')};
+  const retour = {id:uid(), date:nowISO(), [K.cleRet]:doc.id, [K.cleTiers]:doc[K.cleTiers], items:lignes, montant:montantRetour};
+  if(compense > 0) retour.compense = compense;
+  b.ajouter(K.retStore, retour);
+  return {plan:b.plan(), montant:montantRetour, compense, rembourse: rembourse > EPS ? rembourse : 0,
+    confirmer:t(K.confirmRetour)+fmt(montantRetour)+t('confirm_retour_suite')};
 }
 /* Suppression (A3) : bloquée si un retour existe ; restaure le stock,
    rembourse l'encaissé, retire le reste dû du solde du tiers. */
@@ -1410,9 +1480,10 @@ const MIGRATIONS_DONNEES = [
 ];
 function restantParTiers(K){
   const ret = new Map();
-  for(const r of K.retours()) ret.set(r[K.cleRet], (ret.get(r[K.cleRet])||0) + (r.montant||0));
+  for(const r of K.retours()) if(r) ret.set(r[K.cleRet], (ret.get(r[K.cleRet])||0) + (r.montant||0));
   const m = new Map();
   for(const d of K.liste()){
+    if(!d) continue;
     const id = d[K.cleTiers];
     if(!id) continue;
     m.set(id, (m.get(id)||0) + Math.max(0, (d.total||0) - (ret.get(d.id)||0) - payeNet(d)));
@@ -1436,33 +1507,52 @@ async function migrerDonnees(){
    Lecture seule, O(n). Aucune correction automatique : seule la règle T2
    propose « Aligner », sur action explicite et confirmée. */
 const TOL = 0.005;
+/* P1-001 : paiements de tiers enregistrés par les versions d'avant le 26/08/2026
+   (lien {type:'client'|'fournisseur', id} sans liste de documents) : non imputés. */
+function paiementsNonVentiles(K){
+  const m = new Map();
+  for(const c of CAISSE){
+    if(!c || !c.lien || c.lien.type!==K.lienTiers || !num(c.montant)) continue;
+    if(Array.isArray(c.lien[K.lienListe]) || (c.lien.repartition && typeof c.lien.repartition==='object')) continue;
+    m.set(c.lien.id, (m.get(c.lien.id)||0) + c.montant);
+  }
+  return m;
+}
 function verifierIntegrite(){
   const res = [];
   const add = (gravite, code, store, id, info) => res.push({gravite, code, store, id, info:info||{}});
-  const produits = new Map(PRODUITS.map(p=>[p.id, p]));
-  for(const p of PRODUITS) if(!num(p.stock) || p.stock < -TOL) add('erreur','S1','produits',p.id,{stock:p.stock, unite:p.unite});
-  for(const m of CAISSE) if(!num(m.montant) || m.montant < 0) add('erreur','N1','caisse',m.id);
+  // P1-010 : un enregistrement de structure invalide est signalé (X1) au lieu de faire échouer tout le contrôle.
+  const sur = (store, o, f) => { try{ f(); }catch(e){ add('erreur','X1',store,(o && typeof o.id==='string') ? o.id : '?'); } };
+  const produits = new Map(PRODUITS.filter(p=>p).map(p=>[p.id, p]));
+  for(const p of PRODUITS) sur('produits', p, ()=>{ if(!num(p.stock) || p.stock < -TOL) add('erreur','S1','produits',p.id,{stock:p.stock, unite:p.unite}); });
+  for(const m of CAISSE) sur('caisse', m, ()=>{ if(!num(m.montant) || m.montant < 0) add('erreur','N1','caisse',m.id); });
   // C1 (P0-005) : caisse ↔ documents. Somme des mouvements liés par type+id, et
   // numéros couverts par des paiements ultérieurs (montant réparti, non attribuable).
   const caisseLiee = new Map(), numerosPayes = new Set();
-  for(const m of CAISSE){
-    if(!m.lien || !num(m.montant)) continue;
+  const reparti = new Map();   // P1-004 : montant imputé par document (paiements récents, champ lien.repartition)
+  for(const m of CAISSE) sur('caisse', m, ()=>{
+    if(!m.lien || !num(m.montant)) return;
     const k = m.lien.type+'|'+m.lien.id;
     caisseLiee.set(k, (caisseLiee.get(k)||0) + m.montant);
+    const rep = m.lien.repartition;
+    if(rep && typeof rep==='object'){
+      for(const [docId, v] of Object.entries(rep)) if(num(v)) reparti.set(m.lien.type+'|'+docId, (reparti.get(m.lien.type+'|'+docId)||0) + v);
+      return;
+    }
     for(const n of Array.isArray(m.lien.ventes) ? m.lien.ventes : []) numerosPayes.add('client|'+n);
     for(const n of Array.isArray(m.lien.achats) ? m.lien.achats : []) numerosPayes.add('fournisseur|'+n);
-  }
+  });
   for(const K of [DOC.vente, DOC.achat]){
     const docs = new Map(K.liste().map(d=>[d.id, d]));
     const retsParDoc = new Map();
-    for(const r of K.retours()){
-      if(!docs.has(r[K.cleRet])){ add('erreur','R3',K.retStore,r.id); continue; }
+    for(const r of K.retours()) sur(K.retStore, r, ()=>{
+      if(!docs.has(r[K.cleRet])){ add('erreur','R3',K.retStore,r.id); return; }
       const somme = (r.items||[]).reduce((s,i)=>s + i.qte*i[K.prix], 0);
       if(!num(r.montant) || Math.abs(somme - r.montant) > TOL) add('erreur','D4',K.retStore,r.id,{attendu:somme, trouve:r.montant, parent:r[K.cleRet]});
       const arr = retsParDoc.get(r[K.cleRet]);
       arr ? arr.push(r) : retsParDoc.set(r[K.cleRet], [r]);
-    }
-    for(const d of K.liste()){
+    });
+    for(const d of K.liste()) sur(K.store, d, ()=>{
       let somme = 0, invalide = false, d3 = false;
       const qLig = new Map(), prixLig = new Map();
       for(const l of d.items||[]){
@@ -1475,7 +1565,7 @@ function verifierIntegrite(){
         if(l.produitId && !produits.has(l.produitId)) add('erreur','R2',K.store,d.id);
       }
       const paye = d.montantPaye||0, remb = d.montantRembourse||0;
-      if(invalide || !num(d.total) || !num(paye) || !num(remb)){ add('erreur','N1',K.store,d.id); continue; }
+      if(invalide || !num(d.total) || !num(paye) || !num(remb)){ add('erreur','N1',K.store,d.id); return; }
       if(Math.abs(somme - d.total) > TOL) add('erreur','D1',K.store,d.id,{attendu:somme, trouve:d.total});
       const netDoc = d.total - (retsParDoc.get(d.id)||[]).reduce((s,r)=>s+r.montant, 0);
       if(paye < -TOL || remb < -TOL || remb - paye > TOL || (paye - remb) - netDoc > TOL)
@@ -1491,18 +1581,27 @@ function verifierIntegrite(){
       for(const k of new Set([...qLig.keys(), ...qRet.keys()])) if(Math.abs((qLig.get(k)||0) - (qRet.get(k)||0)) > TOL) d3 = true;
       if(d3) add('erreur','D3',K.store,d.id);
       if(d5) add('avertissement','D5',K.store,d.id);
-      const encaisse = caisseLiee.get(K.lienDoc+'|'+d.id) || 0;
-      const rembCaisse = caisseLiee.get(K.lienRetour+'|'+d.id) || 0;
+      // C1 : ce qui est payé / remboursé sur le document = caisse liée + imputations sans caisse
+      // (D4 : avoir d'un retour imputé sur une autre dette).
+      const avoirRecu = d.payeParAvoir||0, avoirCede = d.montantCompense||0;
+      const encaisse = (caisseLiee.get(K.lienDoc+'|'+d.id) || 0) + (reparti.get(K.lienTiers+'|'+d.id) || 0) + avoirRecu;
+      const rembCaisse = (caisseLiee.get(K.lienRetour+'|'+d.id) || 0) + avoirCede;
       const ulterieurs = numerosPayes.has(K.lienTiers+'|'+d.numero);
       if(Math.abs(rembCaisse - remb) > TOL) add('avertissement','C1',K.store,d.id,{attendu:remb, trouve:rembCaisse});
       else if(ulterieurs ? encaisse - paye > TOL : Math.abs(encaisse - paye) > TOL) add('avertissement','C1',K.store,d.id,{attendu:paye, trouve:encaisse});
-    }
+    });
     const reste = restantParTiers(K);
-    for(const x of K.tiers()){
-      if(!num(x.solde) || x.solde < -TOL){ add('erreur','T1',K.tiersStore,x.id,{trouve:x.solde}); continue; }
+    const anciens = paiementsNonVentiles(K);
+    for(const x of K.tiers()) sur(K.tiersStore, x, ()=>{
+      if(!num(x.solde) || x.solde < -TOL){ add('erreur','T1',K.tiersStore,x.id,{trouve:x.solde}); return; }
       const attendu = (x.soldeInitial||0) + (reste.get(x.id)||0);
-      if(Math.abs(x.solde - attendu) > TOL) add('erreur','T2',K.tiersStore,x.id,{attendu, trouve:x.solde});
-    }
+      if(Math.abs(x.solde - attendu) <= TOL) return;
+      // P1-001 : paiements d'avant le 26/08/2026 jamais rattachés aux documents → les documents
+      // paraissent impayés. Le solde enregistré est le bon : avertissement T3, sans « Aligner ».
+      const nv = anciens.get(x.id) || 0;
+      if(nv > TOL && attendu > x.solde && attendu - x.solde <= nv + TOL) add('avertissement','T3',K.tiersStore,x.id,{attendu, trouve:x.solde});
+      else add('erreur','T2',K.tiersStore,x.id,{attendu, trouve:x.solde});
+    });
   }
   return res;
 }
@@ -1563,10 +1662,14 @@ async function alignerSolde(store, id){
   const x = K.tiers().find(y=>y.id===id);
   if(!x) return;
   const attendu = (x.soldeInitial||0) + (restantParTiers(K).get(id)||0);
+  // P1-001 : jamais d'augmentation de dette quand des paiements anciens n'ont pas été rattachés.
+  if(attendu > (x.solde||0) + TOL && (paiementsNonVentiles(K).get(id)||0) > TOL){ toast(t('err_aligner_paiements_anciens')); return; }
   if(!confirm(t('confirm_aligner')+'"'+x.nom+'" : '+fmt(x.solde)+' → '+fmt(attendu)+'. '+t('continuer_quand_meme'))) return;
   const b = brouillon();
   b.get(K.tiersStore, x).solde = attendu;
-  try{ await commit(b.plan()); }catch(e){ console.error(e); toast(t('err_operation_echouee')); return; }
+  let ok = false;
+  await exclusif(async ()=>{ try{ await commit(b.plan()); ok = true; }catch(e){ console.error(e); toast(t('err_operation_echouee')); } });
+  if(!ok) return;
   renderClients(); renderFournisseurs(); renderHomeWidgets(); renderBilan();
   renderRapportIntegrite();
   toast(t('toast_solde_aligne'));
@@ -1574,6 +1677,11 @@ async function alignerSolde(store, id){
 
 /* ===================== TRADUCTIONS (FR/EN) ===================== */
 let I18N_ACTIVE = {};
+// Langue gardée hors IndexedDB : l'onglet en attente et l'écran d'erreur de chargement
+// doivent pouvoir s'afficher sans lire la base.
+const CLE_LANGUE = 'tajer-langue';
+function memoriserLangue(l){ try{ if(l==='fr' || l==='en') localStorage.setItem(CLE_LANGUE, l); }catch(e){} }
+function langueMemorisee(){ try{ const l = localStorage.getItem(CLE_LANGUE); return l==='en' ? 'en' : 'fr'; }catch(e){ return 'fr'; } }
 async function chargerLangue(lang){
   try{
     const res = await fetch('./i18n/'+lang+'.json');
@@ -1583,8 +1691,14 @@ async function chargerLangue(lang){
     I18N_ACTIVE = {};
   }
 }
+/* P1-016 : textes des écrans bloquants intégrés, pour s'afficher même si le fichier de
+   langue n'a pas pu être chargé (sinon l'utilisateur voit la clé brute). */
+const TEXTES_SECOURS = {
+  fr:{chargement_titre:"Données illisibles", chargement_texte:"TAJER n'a pas pu lire tes données. Rien n'a été modifié. Recharge la page ; si le problème continue, exporte ce qui est lisible.", recharger:"Recharger", exporter_lisible:"Exporter ce qui est lisible", onglet_maj_titre:"Nouvelle version ouverte", onglet_maj_texte:"TAJER a été mis à jour dans un autre onglet. Recharge cette page pour continuer : tout ce qui était enregistré est conservé.", onglet_bloque_titre:"Mise à jour en attente", onglet_bloque_texte:"Ferme les autres onglets ou fenêtres de TAJER pour terminer la mise à jour.", onglet_inactif_titre:"TAJER est ouvert ailleurs", onglet_autre_texte:"TAJER est déjà ouvert dans un autre onglet ou une autre fenêtre. Pour protéger tes données, un seul peut être utilisé à la fois.", onglet_repris_texte:"TAJER a été ouvert dans un autre onglet. Celui-ci est en pause pour protéger tes données (un panier non validé ici est perdu).", utiliser_ici:"Utiliser ici"},
+  en:{chargement_titre:"Data could not be read", chargement_texte:"TAJER could not read your data. Nothing was changed. Reload the page; if it keeps happening, export what can be read.", recharger:"Reload", exporter_lisible:"Export what can be read", onglet_maj_titre:"New version opened", onglet_maj_texte:"TAJER was updated in another tab. Reload this page to continue: everything already saved is kept.", onglet_bloque_titre:"Update waiting", onglet_bloque_texte:"Close the other TAJER tabs or windows to finish the update.", onglet_inactif_titre:"TAJER is open elsewhere", onglet_autre_texte:"TAJER is already open in another tab or window. To protect your data, only one can be used at a time.", onglet_repris_texte:"TAJER was opened in another tab. This one is paused to protect your data (an unconfirmed cart here is lost).", utiliser_ici:"Use here"}
+};
 function t(key){
-  return I18N_ACTIVE[key] || key;
+  return I18N_ACTIVE[key] || (TEXTES_SECOURS[langueMemorisee()] || {})[key] || key;
 }
 
 function fmt(n){
@@ -1696,14 +1810,18 @@ function initTheme(){
 initTheme();
 
 /* ===================== PARAMÈTRES ===================== */
-async function chargerParametres(){
+async function chargerParametres(strict){
   try{
     const r = await new Promise((resolve,reject)=>{
       const req = txStore('parametres').get('parametres');
       req.onsuccess = ()=>resolve(req.result); req.onerror = reject;
     });
     if(r) PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, r);
-  }catch(e){ /* pas encore de paramètres enregistrés */ }
+    memoriserLangue(PARAMETRES.langue);
+  }catch(e){
+    // Absence = premier lancement (r undefined, pas d'erreur). Une ERREUR de lecture est remontée (P1-002).
+    if(strict) throw e;
+  }
   if(PARAMETRES.theme==='clair') applyTheme('light');
   else if(PARAMETRES.theme==='sombre') applyTheme('dark');
   else if(!localStorage.getItem('theme')){
@@ -1711,27 +1829,43 @@ async function chargerParametres(){
     applyTheme(prefersDark ? 'dark' : 'light');
   }
 }
-function openParametres(){
+function remplirParametresUI(){
   document.getElementById('paramVibration').checked = !!PARAMETRES.vibration;
   document.getElementById('paramMultiVendeur').checked = !!PARAMETRES.multiVendeur;
   document.getElementById('paramTheme').value = PARAMETRES.theme || 'auto';
   document.getElementById('paramDevise').value = PARAMETRES.devise || '';
   document.getElementById('paramSeuilDefaut').value = PARAMETRES.seuilDefaut!=null ? PARAMETRES.seuilDefaut : 5;
   document.getElementById('paramLangue').value = PARAMETRES.langue || 'fr';
+  afficherEtatSauvegarde();
+}
+function openParametres(){
+  remplirParametresUI();
   openModal('modalParametres');
 }
-async function sauverParametres(){
-  await put('parametres', Object.assign({}, PARAMETRES, {id:'parametres'}));
+/* P1-005 : les paramètres sont écrits AVANT d'être appliqués en mémoire, en série
+   (la devise est enregistrée à chaque frappe). Rejette en cas d'échec. */
+let fileParametres = Promise.resolve();
+function sauverParametres(modifs){
+  const run = async ()=>{
+    const p = Object.assign({}, PARAMETRES, modifs||{}, {id:'parametres'});
+    await commit({puts:{parametres:[p]}});
+    PARAMETRES = Object.assign({}, PARAMETRES, modifs||{});
+  };
+  const r = fileParametres.then(run, run);
+  fileParametres = r.catch(()=>{});
+  return r;
+}
+async function essayerParametres(modifs){
+  try{ await sauverParametres(modifs); return true; }
+  catch(e){ console.error(e); toast(t('err_operation_echouee')); try{ remplirParametresUI(); }catch(e2){} return false; }
 }
 async function majParametre(cle, valeur){
-  PARAMETRES[cle] = valeur;
-  await sauverParametres();
+  if(!await essayerParametres({[cle]:valeur})) return;
   if(cle==='multiVendeur') appliquerVisibiliteVendeur();
   if(cle==='devise'){ renderBilan(); renderStock(); renderClients(); renderFournisseurs(); renderHomeWidgets(); renderVentesChart(); renderHistorique(); }
 }
 async function majParametreTheme(valeur){
-  PARAMETRES.theme = valeur;
-  await sauverParametres();
+  if(!await essayerParametres({theme:valeur})) return;
   if(valeur==='clair'){ localStorage.setItem('theme','light'); applyTheme('light'); }
   else if(valeur==='sombre'){ localStorage.setItem('theme','dark'); applyTheme('dark'); }
   else{
@@ -1741,8 +1875,8 @@ async function majParametreTheme(valeur){
   }
 }
 async function majParametreLangue(valeur){
-  PARAMETRES.langue = valeur;
-  await sauverParametres();
+  if(!await essayerParametres({langue:valeur})) return;
+  memoriserLangue(valeur);
   await chargerLangue(valeur);
   document.documentElement.lang = valeur;
   applyTranslations();
@@ -1753,7 +1887,7 @@ function appliquerVisibiliteVendeur(){
   });
 }
 async function validerFermerParametres(){
-  await sauverParametres();
+  if(!await essayerParametres()) return;
   closeModal('modalParametres');
   toast(t('toast_parametres_enregistres'));
 }
@@ -1774,10 +1908,20 @@ function applyTranslations(){
   rendreSansBloquer([remplirSelectProduits, remplirSelectFournisseurs, renderClients, renderFournisseurs,
     renderStock, renderHistorique, renderBilan, renderVentesChart, renderHomeWidgets, renderVendeursList, onMvtCategorieChange]);
 }
+/* P1-004 : UNE seule opération d'écriture à la fois dans l'onglet. Le verrou par bouton
+   ne suffisait pas : paiement + retour sur la même vente partaient du même état et le
+   second écrasait le premier (paiement perdu). Une 2e opération concurrente est refusée. */
+let operationEnCours = false;
+async function exclusif(fn){
+  if(operationEnCours){ toast(t('err_operation_en_cours')); return; }
+  operationEnCours = true;
+  try{ return await fn(); }
+  finally{ operationEnCours = false; }
+}
 async function withLock(btn, fn){
   if(!btn || btn.disabled) return;
   btn.disabled = true;
-  try{ await fn(); }
+  try{ await exclusif(fn); }
   finally{ btn.disabled = false; }
 }
 
@@ -1792,9 +1936,7 @@ async function ajouterVendeur(){
   await withLock(document.getElementById('btnAjouterVendeur'), async ()=>{
     const nom = document.getElementById('nouveauVendeurNom').value.trim();
     if(!nom){ toast(t('err_nom_vendeur')); return; }
-    const v = {id:uid(), nom, actif:true};
-    VENDEURS.push(v);
-    await put('vendeurs', v);
+    if(!await ecrireSur(b=>b.ajouter('vendeurs', {id:uid(), nom, actif:true}))) return;
     document.getElementById('nouveauVendeurNom').value='';
     renderVendeursList();
     remplirSelectVendeurs();
@@ -1804,8 +1946,8 @@ async function ajouterVendeur(){
 async function toggleVendeurActif(id){
   const v = VENDEURS.find(x=>x.id===id);
   if(!v) return;
-  v.actif = !v.actif;
-  await put('vendeurs', v);
+  const ok = await exclusif(()=> ecrireSur(b=>{ const vc = b.get('vendeurs', v); vc.actif = !vc.actif; }));
+  if(!ok) return;
   renderVendeursList();
   remplirSelectVendeurs();
 }
@@ -1818,8 +1960,7 @@ async function supprimerVendeur(id){
     return;
   }
   if(!confirm(t('confirm_supprimer_vendeur')+' "'+v.nom+'"')) return;
-  await del('vendeurs', id);
-  VENDEURS = VENDEURS.filter(x=>x.id!==id);
+  if(!await exclusif(()=> ecrireSur(b=>b.supprimer('vendeurs', id)))) return;
   renderVendeursList();
   remplirSelectVendeurs();
   toast(t('toast_vendeur_supprime'));
@@ -1972,10 +2113,14 @@ async function enregistrerProduit(){
     if(!nom){ toast(t('err_nom_produit')); return; }
     const doublon = PRODUITS.find(x=>x.id!==id && x.nom.trim().toLowerCase()===nom.toLowerCase());
     if(doublon && !confirm(t('confirm_nom_existe')+' "'+nom+'". '+t('continuer_quand_meme'))) return;
-    let p;
-    if(id){ p = PRODUITS.find(x=>x.id===id); p.nom=nom; p.prixAchat=prixAchat; p.prixVente=prixVente; p.stock=stock; p.seuilAlerte=seuilAlerte; p.unite=unite; }
-    else { p = {id:uid(), nom, prixAchat, prixVente, stock, seuilAlerte, unite}; PRODUITS.push(p); }
-    await put('produits', p);
+    const champs = {nom, prixAchat, prixVente, stock, seuilAlerte, unite};
+    const ok = await ecrireSur(b=>{
+      const ex = id && PRODUITS.find(x=>x.id===id);
+      if(id && !ex) throw new Error('produit introuvable');
+      if(ex) Object.assign(b.get('produits', ex), champs);
+      else b.ajouter('produits', Object.assign({id:uid()}, champs));
+    });
+    if(!ok) return;
     remplirSelectProduits();
     renderStock();
     renderHomeWidgets();
@@ -1995,8 +2140,7 @@ async function supprimerProduit(){
     return;
   }
   if(!confirm(t('confirm_supprimer_produit')+' "'+p.nom+'"'+t('confirm_retour_suite'))) return;
-  await del('produits', id);
-  PRODUITS = PRODUITS.filter(x=>x.id!==id);
+  if(!await exclusif(()=> ecrireSur(b=>b.supprimer('produits', id)))) return;
   remplirSelectProduits();
   renderStock();
   renderHomeWidgets();
@@ -2505,7 +2649,7 @@ async function validerRetourVente(){
     ()=> v && planRetour(DOC.vente, v, lireQtesRetour('vdQte_', v.items.length)),
     (r)=>{ closeModal('modalVenteDetail'); remplirSelectProduits();
       renderHistorique(); renderClients(); renderStock(); renderHomeWidgets(); renderVentesChart(); renderBilan();
-      toast(t('toast_retour_enregistre')+fmt(r.montant)); });
+      toast(t('toast_retour_enregistre')+fmt(r.montant)+(r.compense ? ' · '+t('retour_impute_dette')+fmt(r.compense) : '')); });
 }
 async function supprimerVente(){
   const v = VENTES.find(x=>x.id===window._currentVenteId);
@@ -2626,7 +2770,7 @@ async function validerRetourAchat(){
     ()=> a && planRetour(DOC.achat, a, lireQtesRetour('adQte_', a.items.length)),
     (r)=>{ closeModal('modalAchatDetail'); remplirSelectProduits();
       renderFournisseurs(); renderHistorique(); renderFournisseurs(); renderStock(); renderHomeWidgets(); renderBilan();
-      toast(t('toast_retour_marchandise_enregistre')+fmt(r.montant)); });
+      toast(t('toast_retour_marchandise_enregistre')+fmt(r.montant)+(r.compense ? ' · '+t('retour_impute_dette')+fmt(r.compense) : '')); });
 }
 async function supprimerAchat(){
   const a = ACHATS.find(x=>x.id===window._currentAchatId);
@@ -2735,6 +2879,7 @@ async function enregistrerClient(){
   const solde = parseFloat(document.getElementById('cSolde').value)||0;
   const caInitial = parseFloat(document.getElementById('cCaInitial').value)||0;
   if(!nom){ toast(t('err_nom_client')); return; }
+  if(solde < 0){ toast(t('err_solde_negatif')); return; }   // P1-008 : pas d'avance client dans le modèle
   const doublon = CLIENTS.find(x=>x.id!==id && x.nom.trim().toLowerCase()===nom.toLowerCase());
   if(doublon && !confirm(t('confirm_nom_existe')+' "'+nom+'". '+t('continuer_quand_meme'))) return;
   if(id){
@@ -2745,13 +2890,15 @@ async function enregistrerClient(){
       if(!confirm(t('avert_solde_client_bas')+fmt(detteOuverte)+t('avert_solde_client_bas_milieu')+fmt(solde)+t('avert_solde_client_bas_suite')+t('continuer_quand_meme'))) return;
     }
   }
-  let c;
-  if(id){ c = CLIENTS.find(x=>x.id===id); c.nom=nom; c.tel=tel; c.solde=solde; c.soldeInitial=Math.max(0, solde - detteOuverteVentesClient(id)); c.caInitial=caInitial; }
-  else {
-    c = {id:uid(), nom, tel, solde, soldeInitial:solde, caInitial};
-    CLIENTS.push(c);
-  }
-  await put('clients', c);
+  const nouvelId = uid();
+  const ok = await exclusif(()=> ecrireSur(b=>{
+    const ex = id && CLIENTS.find(x=>x.id===id);
+    if(id && !ex) throw new Error('client introuvable');
+    if(ex) Object.assign(b.get('clients', ex), {nom, tel, solde, soldeInitial:Math.max(0, solde - detteOuverteVentesClient(id)), caInitial});
+    else b.ajouter('clients', {id:nouvelId, nom, tel, solde, soldeInitial:solde, caInitial});
+  }));
+  if(!ok) return;
+  const c = CLIENTS.find(x=>x.id===(id || nouvelId));
   renderClients();
   closeModal('modalClient');
   if(window._clientModalContext==='vente'){
@@ -2868,7 +3015,7 @@ async function supprimerClient(){
   const id = window._currentClientId;
   const c = CLIENTS.find(x=>x.id===id);
   if(!c) return;
-  if((c.solde||0) > 0){
+  if(Math.abs(c.solde||0) > TOL){   // P1-008 : tout solde non nul bloque la suppression
     toast(t('err_client_dette')+fmt(c.solde)+t('err_client_dette_suite'));
     return;
   }
@@ -2878,8 +3025,7 @@ async function supprimerClient(){
   } else {
     if(!confirm(t('confirm_supprimer_client'))) return;
   }
-  await del('clients', id);
-  CLIENTS = CLIENTS.filter(x=>x.id!==id);
+  if(!await exclusif(()=> ecrireSur(b=>b.supprimer('clients', id)))) return;
   closeModal('modalClientDetail');
   renderClients();
   toast(t('toast_client_supprime'));
@@ -2928,6 +3074,7 @@ async function enregistrerFournisseur(){
   const solde = parseFloat(document.getElementById('fSolde').value)||0;
   const caInitial = parseFloat(document.getElementById('fCaInitial').value)||0;
   if(!nom){ toast(t('err_nom_fournisseur')); return; }
+  if(solde < 0){ toast(t('err_solde_negatif')); return; }   // P1-008
   const doublon = FOURNISSEURS.find(x=>x.id!==id && x.nom.trim().toLowerCase()===nom.toLowerCase());
   if(doublon && !confirm(t('confirm_nom_existe')+' "'+nom+'". '+t('continuer_quand_meme'))) return;
   if(id){
@@ -2936,13 +3083,13 @@ async function enregistrerFournisseur(){
       if(!confirm(t('avert_solde_fournisseur_bas')+fmt(detteOuverte)+t('avert_solde_fournisseur_bas_milieu')+fmt(solde)+t('avert_solde_fournisseur_bas_suite')+t('continuer_quand_meme'))) return;
     }
   }
-  let f;
-  if(id){ f = FOURNISSEURS.find(x=>x.id===id); f.nom=nom; f.tel=tel; f.solde=solde; f.soldeInitial=Math.max(0, solde - detteOuverteAchatsFournisseur(id)); f.caInitial=caInitial; }
-  else {
-    f = {id:uid(), nom, tel, solde, soldeInitial:solde, caInitial};
-    FOURNISSEURS.push(f);
-  }
-  await put('fournisseurs', f);
+  const ok = await exclusif(()=> ecrireSur(b=>{
+    const ex = id && FOURNISSEURS.find(x=>x.id===id);
+    if(id && !ex) throw new Error('fournisseur introuvable');
+    if(ex) Object.assign(b.get('fournisseurs', ex), {nom, tel, solde, soldeInitial:Math.max(0, solde - detteOuverteAchatsFournisseur(id)), caInitial});
+    else b.ajouter('fournisseurs', {id:uid(), nom, tel, solde, soldeInitial:solde, caInitial});
+  }));
+  if(!ok) return;
   remplirSelectFournisseurs(); renderFournisseurs();
   closeModal('modalFournisseur');
   toast(t('toast_fournisseur_enregistre'));
@@ -2954,7 +3101,7 @@ async function supprimerFournisseur(){
   const id = window._currentFournisseurId;
   const f = FOURNISSEURS.find(x=>x.id===id);
   if(!f) return;
-  if((f.solde||0) > 0){
+  if(Math.abs(f.solde||0) > TOL){   // P1-008
     toast(t('err_fournisseur_solde')+fmt(f.solde)+t('err_fournisseur_solde_suite'));
     return;
   }
@@ -2964,8 +3111,7 @@ async function supprimerFournisseur(){
   } else {
     if(!confirm(t('confirm_supprimer_fournisseur'))) return;
   }
-  await del('fournisseurs', id);
-  FOURNISSEURS = FOURNISSEURS.filter(x=>x.id!==id);
+  if(!await exclusif(()=> ecrireSur(b=>b.supprimer('fournisseurs', id)))) return;
   closeModal('modalFournisseurDetail');
   renderFournisseurs();
   toast(t('toast_fournisseur_supprime'));
@@ -3230,8 +3376,7 @@ async function enregistrerMouvement(){
     const categorie = document.getElementById('mvtCategorie').value;
     const motif = document.getElementById('mvtMotif').value.trim() || mvtMotifDefaut(categorie);
     if(!montant || montant<=0){ toast(t('err_montant')); return; }
-    const mvt = {id:uid(), date:nowISO(), type:MVT_TYPES[categorie], categorie, montant, motif, lien:null};
-    await put('caisse', mvt); CAISSE.push(mvt);
+    if(!await ecrireSur(b=>b.ajouter('caisse', {id:uid(), date:nowISO(), type:MVT_TYPES[categorie], categorie, montant, motif, lien:null}))) return;
     closeModal('modalMouvement');
     renderBilan();
     renderHomeWidgets();
@@ -3284,11 +3429,8 @@ async function enregistrerModifMouvement(){
     const montant = parseFloat(document.getElementById('mvdMontant').value);
     if(!montant || montant<=0){ toast(t('err_montant')); return; }
     const categorie = document.getElementById('mvdCategorie').value;
-    m.categorie = categorie;
-    m.type = MVT_TYPES[categorie];
-    m.montant = montant;
-    m.motif = document.getElementById('mvdMotif').value.trim() || mvtMotifDefaut(categorie);
-    await put('caisse', m);
+    const motif = document.getElementById('mvdMotif').value.trim() || mvtMotifDefaut(categorie);
+    if(!await ecrireSur(b=> Object.assign(b.get('caisse', m), {categorie, type:MVT_TYPES[categorie], montant, motif}))) return;
     closeModal('modalMouvementDetail');
     renderBilan();
     renderHomeWidgets();
@@ -3303,8 +3445,7 @@ async function supprimerMouvement(){
   if(m.lien){ toast(t('err_mouvement_lie')); return; }
   if(!confirm(t('confirm_supprimer_mouvement'))) return;
   await withLock(document.getElementById('btnSupprimerMouvement'), async ()=>{
-    await del('caisse', id);
-    CAISSE = CAISSE.filter(x=>x.id!==id);
+    if(!await ecrireSur(b=>b.supprimer('caisse', id))) return;
     closeModal('modalMouvementDetail');
     renderBilan();
     renderHomeWidgets();
@@ -3335,6 +3476,21 @@ async function exporterDonnees(){
   const dstamp = new Date().toISOString().slice(0,10);
   telechargerJSON(donneesExport(), 'mesventes-sauvegarde-'+dstamp+'.json');
   toast(t('toast_sauvegarde_exportee'));
+  // P1-006 : date de la dernière sauvegarde (rappel). Pas d'écriture si l'onglet n'est pas actif.
+  if(ecritureAutorisee){ try{ await sauverParametres({derniereSauvegarde: nowISO()}); }catch(e){ console.error(e); } }
+  verifierRappelSauvegarde(); afficherEtatSauvegarde();
+}
+/* P1-002 : secours quand le chargement a échoué — chaque store lu séparément, ce qui est
+   lisible est téléchargé (lecture seule, rien n'est écrit). */
+async function exporterLisible(){
+  const out = {version:DB_VERSION, exporteLe:nowISO(), partiel:true, illisibles:[]};
+  try{ if(!db) await openDB(); }catch(e){ console.error(e); }
+  for(const s of STORES){
+    try{ out[s] = await getAll(s); }catch(e){ out.illisibles.push(s); }
+  }
+  if(Array.isArray(out.parametres)) out.parametres = out.parametres.find(p=>p && p.id==='parametres') || {};
+  try{ telechargerJSON(out, 'mesventes-lisible-'+new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')+'.json'); }
+  catch(e){ console.error(e); toast(t('err_operation_echouee')); }
 }
 /* Validation STRICTE d'une sauvegarde (P0-001 / P0-004), avant toute écriture :
    types attendus, nombres finis, dates lisibles, lignes en tableau, textes bornés,
@@ -3363,11 +3519,11 @@ const SCHEMAS_IMPORT = {
   produits: {id:'id', nom:'txt', prixAchat:'num?', prixVente:'num?', stock:'num?', seuilAlerte:'num?', unite:'txt?'},
   clients: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
   fournisseurs: {id:'id', nom:'txt', tel:'txt?', solde:'num?', soldeInitial:'num?', caInitial:'num?'},
-  ventes: {id:'id', date:'date', clientId:'ref', vendeurId:'ref', items:LIGNE_VENTE, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', numero:'numero', mode:'txt?'},
-  achats: {id:'id', date:'date', fournisseurId:'ref', items:LIGNE_ACHAT, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', numero:'numero'},
+  ventes: {id:'id', date:'date', clientId:'ref', vendeurId:'ref', items:LIGNE_VENTE, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', payeParAvoir:'pos?', montantCompense:'pos?', numero:'numero', mode:'txt?'},
+  achats: {id:'id', date:'date', fournisseurId:'ref', items:LIGNE_ACHAT, total:'pos', montantPaye:'pos?', montantRembourse:'pos?', payeParAvoir:'pos?', montantCompense:'pos?', numero:'numero'},
   caisse: {id:'id', date:'date', type:'sens', montant:'pos', motif:'txt?', categorie:'txt?', lien:'lien'},
-  retoursVente: {id:'id', date:'date?', venteId:'id', clientId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos'}, montant:'pos'},
-  retoursAchat: {id:'id', date:'date?', achatId:'id', fournisseurId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos'}, montant:'pos'},
+  retoursVente: {id:'id', date:'date?', venteId:'id', clientId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixVente:'pos'}, montant:'pos', compense:'pos?'},
+  retoursAchat: {id:'id', date:'date?', achatId:'id', fournisseurId:'ref', items:{produitId:'ref', nom:'txt', qte:'pos', prixAchat:'pos'}, montant:'pos', compense:'pos?'},
   vendeurs: {id:'id', nom:'txt', actif:'bool?'}
 };
 /* Paramètres : liste blanche typée ; tout le reste (id, __proto__, clés inconnues) est ignoré. */
@@ -3397,6 +3553,9 @@ function validerSchemaImport(data){
         if(v==null) continue;
         if(typeof v!=='object' || Array.isArray(v) || !VALIDATEURS.txt(v.type) || !VALIDATEURS.ref(v.id)){ err(c, 'import_err_type'); continue; }
         for(const l of ['ventes','achats']) if(v[l]!=null && (!Array.isArray(v[l]) || !v[l].every(VALIDATEURS.numero))) err(c+'.'+l, 'import_err_type');
+        if(!VALIDATEURS['pos?'](v.initial)) err(c+'.initial', 'import_err_type');
+        if(v.repartition!=null && (typeof v.repartition!=='object' || Array.isArray(v.repartition)
+          || !Object.entries(v.repartition).every(([k, x])=> ID_OK.test(k) && VALIDATEURS.pos(x)))) err(c+'.repartition', 'import_err_type');
       } else if(typeof regle==='object'){
         if(!Array.isArray(v)){ err(c, 'import_err_tableau'); continue; }
         v.forEach((ligne, i)=> verifierObjet(ligne, regle, c+'['+i+']'));
@@ -3441,32 +3600,41 @@ async function importerDonnees(evt){
 
   const stores = {produits:'produits', clients:'clients', fournisseurs:'fournisseurs', ventes:'ventes', achats:'achats', caisse:'caisse', retoursVente:'retoursVente', retoursAchat:'retoursAchat', vendeurs:'vendeurs'};
   const storeNames = Object.values(stores);
-  try{
-    // Une seule transaction sur les 9 stores : tout l'import, ou rien.
-    await atomicWrite(storeNames, (txStores)=>{
-      for(const key of Object.keys(stores)){
-        const storeName = stores[key];
-        const items = Array.isArray(data[key]) ? data[key] : [];
-        txStores[storeName].clear();
-        items.forEach(item => txStores[storeName].put(item));
-      }
-    });
-  }catch(e){
-    console.error(e); toast(t('err_operation_echouee')); evt.target.value=''; return;
-  }
+  // P1-009 : les paramètres (avec la version de données DU FICHIER ; absente = sauvegarde
+  // ancienne → 3) partent dans la MÊME transaction : si l'app s'arrête avant la migration,
+  // elle sera rejouée au prochain démarrage.
+  const params = parametresImportes(data.parametres);
+  const nouveauxParams = Object.assign({}, data.parametres ? Object.assign({}, PARAMETRES_DEFAUT, params) : PARAMETRES,
+    {id:'parametres', versionDonnees: params.versionDonnees || 3});
+  if(PARAMETRES.derniereSauvegarde) nouveauxParams.derniereSauvegarde = PARAMETRES.derniereSauvegarde;
+  let ecrit = false;
+  await exclusif(async ()=>{
+    try{
+      // Une seule transaction sur les 9 stores + paramètres : tout l'import, ou rien.
+      await atomicWrite([...storeNames, 'parametres'], (txStores)=>{
+        for(const key of Object.keys(stores)){
+          const storeName = stores[key];
+          const items = Array.isArray(data[key]) ? data[key] : [];
+          txStores[storeName].clear();
+          items.forEach(item => txStores[storeName].put(item));
+        }
+        txStores.parametres.put(nouveauxParams);
+      });
+      ecrit = true;
+    }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
+  });
   evt.target.value='';
+  if(!ecrit) return;
 
   // Écrit : à partir d'ici une erreur n'invalide plus le fichier, elle passe en mode secours.
   PRODUITS = data.produits||[]; CLIENTS = data.clients||[]; FOURNISSEURS = data.fournisseurs||[];
   VENTES = data.ventes||[]; ACHATS = data.achats||[]; CAISSE = data.caisse||[];
   RETOURS_VENTE = data.retoursVente||[]; RETOURS_ACHAT = data.retoursAchat||[];
   VENDEURS = data.vendeurs||[];
+  PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, nouveauxParams);
   try{
-    const params = parametresImportes(data.parametres);
-    if(data.parametres){ PARAMETRES = Object.assign({}, PARAMETRES_DEFAUT, params); await chargerLangue(PARAMETRES.langue || 'fr'); applyTranslations(); }
-    // Version de données du FICHIER (absente = sauvegarde ancienne → 3) : rejoue les migrations.
-    PARAMETRES.versionDonnees = params.versionDonnees || 3;
-    await sauverParametres();
+    memoriserLangue(PARAMETRES.langue);
+    if(data.parametres){ await chargerLangue(PARAMETRES.langue || 'fr'); applyTranslations(); }
     await migrerDonnees();
     remplirSelectProduits(); remplirSelectFournisseurs();
     renderBilan(); renderClients(); renderFournisseurs(); renderStock(); renderHistorique();
@@ -3837,11 +4005,64 @@ async function enregistrerSW(){
     });
   }catch(e){}
 }
+/* P1-006 : l'IndexedDB est la SEULE copie des comptes. On demande la persistance, on
+   GARDE la réponse, et on rappelle d'exporter : 7 jours sans sauvegarde, 3 si le stockage
+   n'est pas protégé ou si TAJER tourne dans Safari iOS sans être installé (effacement
+   possible après 7 jours sans utilisation). */
+const etatStockage = {persistant:null};
+const CLE_RAPPEL_REPORTE = 'tajer-rappel-sauvegarde-reporte';
 async function demanderPersistance(){
-  // Business ledger in IndexedDB: opt out of storage eviction.
   try{
-    if(navigator.storage && navigator.storage.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+    if(navigator.storage && navigator.storage.persisted){
+      let p = await navigator.storage.persisted();
+      if(!p && navigator.storage.persist) p = await navigator.storage.persist();
+      etatStockage.persistant = !!p;
+    }
   }catch(e){}
+  afficherEtatSauvegarde();
+  verifierRappelSauvegarde();
+}
+function iosSafariNonInstalle(){
+  const ua = navigator.userAgent || '';
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints > 1);
+  const installe = navigator.standalone===true || !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+  return ios && !installe;
+}
+function joursDepuisSauvegarde(){
+  const d = PARAMETRES.derniereSauvegarde && new Date(PARAMETRES.derniereSauvegarde).getTime();
+  return d ? Math.floor((Date.now() - d) / 864e5) : null;
+}
+function rappelSauvegardeDu(){
+  if(!appInitialisee || !ecritureAutorisee || !aDesDonnees()) return false;
+  try{ const r = Number(localStorage.getItem(CLE_RAPPEL_REPORTE)); if(r && Date.now() - r < 864e5) return false; }catch(e){}
+  const j = joursDepuisSauvegarde();
+  const seuil = (etatStockage.persistant===false || iosSafariNonInstalle()) ? 3 : 7;
+  return j===null || j >= seuil;
+}
+function libelleDerniereSauvegarde(){
+  const d = PARAMETRES.derniereSauvegarde;
+  return t('sauvegarde_derniere')+' '+(d ? new Date(d).toLocaleDateString(PARAMETRES.langue==='en' ? 'en-GB' : 'fr-FR') : t('sauvegarde_jamais'));
+}
+function afficherEtatSauvegarde(){
+  const el = document.getElementById('etatSauvegarde');
+  if(!el) return;
+  const st = etatStockage.persistant===true ? t('stockage_protege') : etatStockage.persistant===false ? t('stockage_statut_non') : '';
+  el.textContent = libelleDerniereSauvegarde() + (st ? ' · '+st : '');
+}
+function verifierRappelSauvegarde(){
+  const el = document.getElementById('rappelSauvegarde');
+  if(!el) return;
+  if(!rappelSauvegardeDu()){ el.classList.remove('show'); return; }
+  document.getElementById('rappelSauvegardeDerniere').textContent = libelleDerniereSauvegarde();
+  const txt = [t('sauvegarde_rappel_texte')];
+  if(iosSafariNonInstalle()) txt.push(t('stockage_ios_installer'));
+  else if(etatStockage.persistant===false) txt.push(t('stockage_non_protege'));
+  document.getElementById('rappelSauvegardeTexte').textContent = txt.join(' ');
+  el.classList.add('show');
+}
+function reporterRappelSauvegarde(){
+  try{ localStorage.setItem(CLE_RAPPEL_REPORTE, String(Date.now())); }catch(e){}
+  document.getElementById('rappelSauvegarde').classList.remove('show');
 }
 function rendreActivable(root){
   const sel = '[onclick]:not(button):not(a):not(input):not(select):not(textarea):not(label), [onmousedown]:not(button):not(input)';
@@ -3907,9 +4128,29 @@ function masquerChargement(){
     setTimeout(()=>{ loader.style.display='none'; }, 300);
   }
 }
+/* Écran bloquant. raison : 'autre' | 'repris' (autre onglet actif), 'maj' (nouvelle version
+   ouverte ailleurs, P1-007), 'bloque' (mise à jour en attente d'un autre onglet),
+   'chargement' (données illisibles au démarrage, P1-002). */
+const ECRANS_BLOQUANTS = {
+  autre:{titre:'onglet_inactif_titre', texte:'onglet_autre_texte', bouton:'btnUtiliserIci'},
+  repris:{titre:'onglet_inactif_titre', texte:'onglet_repris_texte', bouton:'btnUtiliserIci'},
+  maj:{titre:'onglet_maj_titre', texte:'onglet_maj_texte', bouton:'btnRecharger'},
+  bloque:{titre:'onglet_bloque_titre', texte:'onglet_bloque_texte', bouton:null},
+  chargement:{titre:'chargement_titre', texte:'chargement_texte', bouton:'btnRecharger', export:true}
+};
 function afficherOngletInactif(raison){
   const el = document.getElementById('ongletInactif');
-  document.getElementById('ongletInactifTexte').textContent = t(raison==='repris' ? 'onglet_repris_texte' : 'onglet_autre_texte');
+  const e = ECRANS_BLOQUANTS[raison] || ECRANS_BLOQUANTS.autre;
+  document.getElementById('ongletInactifTitre').textContent = t(e.titre);
+  document.getElementById('ongletInactifTexte').textContent = t(e.texte);
+  for(const b of ['btnUtiliserIci','btnRecharger']){
+    const btn = document.getElementById(b);
+    btn.style.display = e.bouton===b ? '' : 'none';
+    btn.textContent = t(btn.getAttribute('data-i18n'));
+  }
+  const exp = document.getElementById('btnExporterLisible');
+  exp.style.display = e.export ? '' : 'none';
+  exp.textContent = t('exporter_lisible');
   document.getElementById('btnUtiliserIci').disabled = false;
   el.classList.add('show');
   masquerChargement();
@@ -3932,15 +4173,16 @@ async function utiliserIci(){
   document.getElementById('ongletInactif').classList.remove('show');
   init();
 }
+/* P1-005 : dernier filet — une promesse rejetée sans traitement ne doit plus passer inaperçue. */
+window.addEventListener('unhandledrejection', (e)=>{ console.error(e.reason); try{ toast(t('err_inattendue')); }catch(e2){} });
 async function demarrer(){
   if(!(navigator.locks && navigator.locks.request)){ ecritureAutorisee = true; return init(); }   // navigateur sans Web Locks : comportement antérieur
   let actif = true;
   try{ actif = await prendreVerrou(true); }catch(e){ actif = true; }
   if(actif){ ecritureAutorisee = true; return init(); }
-  // Onglet en attente : lecture seule de la langue, aucune donnée chargée en mémoire.
-  try{ await openDB(); await chargerParametres(); }catch(e){}
-  await chargerLangue(PARAMETRES.langue || 'fr');
-  document.querySelectorAll('#ongletInactif [data-i18n]').forEach(el=>{ el.textContent = t(el.getAttribute('data-i18n')); });
+  // Onglet en attente : n'ouvre PAS la base (P1-007 : une version plus récente fermerait
+  // celle de l'onglet actif). Langue lue depuis le cache local.
+  await chargerLangue(langueMemorisee());
   afficherOngletInactif('autre');
 }
 
@@ -3969,11 +4211,18 @@ async function init(){
     [PRODUITS, CLIENTS, FOURNISSEURS, VENTES, ACHATS, CAISSE, RETOURS_VENTE, RETOURS_ACHAT, VENDEURS] = await Promise.all([
       getAll('produits'), getAll('clients'), getAll('fournisseurs'), getAll('ventes'), getAll('achats'), getAll('caisse'), getAll('retoursVente'), getAll('retoursAchat'), getAll('vendeurs')
     ]);
-    await chargerParametres();
+    await chargerParametres(true);
   }catch(e){
-    toast(t('err_stockage'));
+    // P1-002 : chargement incomplet → AUCUNE écriture (ni migration, ni paramètres par défaut
+    // par-dessus les vrais). Écran bloquant : recharger, ou exporter ce qui est lisible.
+    console.error(e);
+    ecritureAutorisee = false;
+    await chargerLangue(langueMemorisee());
+    document.documentElement.lang = langueMemorisee();
+    afficherOngletInactif('chargement');
+    return;
   }
-  try{ if(db) await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
+  try{ await migrerDonnees(); }catch(e){ console.error(e); toast(t('err_operation_echouee')); }
   await chargerLangue(PARAMETRES.langue || 'fr');
   document.documentElement.lang = PARAMETRES.langue || 'fr';
   rendreSansBloquer([

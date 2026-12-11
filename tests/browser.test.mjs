@@ -78,6 +78,21 @@ await ready(Bp).catch(() => {});
 const offlineOk = await Bp.evaluate(() => document.getElementById('loadingOverlay').style.opacity === '0' && typeof PRODUITS !== 'undefined');
 const swv = await Bp.evaluate(async () => (await caches.keys()).join(','));
 check('B6', 'offline reload boots from the service-worker cache', offlineOk, swv);
+await ctx.setOffline(false);
+
+// B7 (P1-007): a newer build opens the database with a higher version → the active tab stops writing and asks to reload
+{
+  const other = await ctx.newPage();
+  await other.goto(url.replace('index.html', 'manifest.json'));
+  const upgraded = await other.evaluate(() => new Promise((res) => { const q = indexedDB.open('mesventes_db', 4); q.onsuccess = (e) => { e.target.result.close(); res('ok'); }; q.onerror = () => res('error ' + q.error); q.onblocked = () => res('blocked'); }));
+  await Bp.waitForTimeout(300);
+  const st = await Bp.evaluate(() => ({ overlay: document.getElementById('ongletInactif').classList.contains('show'), reload: document.getElementById('btnRecharger').style.display !== 'none', titre: document.getElementById('ongletInactifTitre').textContent, ecriture: ecritureAutorisee }));
+  check('B7', 'P1-007 newer DB version: active tab blocked with Reload, writes off', upgraded === 'ok' && st.overlay && st.reload && st.ecriture === false, `${upgraded} · ${st.titre}`);
+  // B8 (P1-002): this build cannot open the newer database → error screen, not a silent empty app
+  await Bp.reload(); await ready(Bp).catch(() => {});
+  const st2 = await Bp.evaluate(() => ({ overlay: document.getElementById('ongletInactif').classList.contains('show'), titre: document.getElementById('ongletInactifTitre').textContent, exp: document.getElementById('btnExporterLisible').style.display !== 'none' }));
+  check('B8', 'P1-002 unreadable database at boot: blocking error screen with export', st2.overlay && st2.exp, st2.titre);
+}
 
 await browser.close(); server.close();
 let failed = 0;

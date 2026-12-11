@@ -102,7 +102,7 @@ for (const x of js.matchAll(/'(mvt_motif_[a-z_]+)'/g)) used.add(x[1]);
 for (const x of js.matchAll(/\{err:'([a-z_0-9]+)'/g)) used.add(x[1]);
 for (const x of js.matchAll(/suite:'([a-z_0-9]+)'/g)) used.add(x[1]);
 for (const u of ['piece', 'kg', 'g', 'litre', 'ml', 'carton', 'sac', 'boite']) used.add('unite_' + u);
-for (const c of ['S1', 'N1', 'R2', 'R3', 'D1', 'D2', 'D3', 'D4', 'D5', 'T1', 'T2', 'C1']) used.add('integrite_' + c);
+for (const c of ['S1', 'N1', 'R2', 'R3', 'D1', 'D2', 'D3', 'D4', 'D5', 'T1', 'T2', 'T3', 'C1', 'X1']) used.add('integrite_' + c);
 // any quoted literal in the JS that is exactly an i18n key counts as used (keys passed through variables)
 for (const x of js.matchAll(/'([a-z][a-z0-9_]+)'/g)) if (x[1] in JSON.parse(fs.readFileSync(path.join(repo, 'i18n/fr.json'), 'utf8'))) used.add(x[1]);
 const missingKeys = [...used].filter((k) => !(k in fr) || !(k in en));
