@@ -1337,6 +1337,17 @@ const montantRetourne = (K, id) => K.retours().filter(r=>r[K.cleRet]===id).reduc
 const soldeRestantDoc = (K, d) => Math.max(0, (d.total||0) - montantRetourne(K, d.id) - payeNet(d));
 /* Garde de stock commune : deltaDoc = variation de quantité sur la ligne du document.
    Le stock ne passe jamais sous zéro ; ligne hors stock (produitId:null) = aucun impact (A3). */
+/* D3 (décision du 11/12/2026) : coût = MOYENNE PONDÉRÉE. Chaque entrée de stock achetée
+   recalcule le coût : (stock × coût actuel + quantité entrée × prix payé) / nouveau stock.
+   Stock nul ou négatif avant l'entrée : le coût devient le prix payé. Les retours et
+   suppressions ne changent pas le coût (sortie au coût moyen). Avant : dernier prix payé (P2-004). */
+const arrCout = x => { const n = Number(x); return isFinite(n) ? (Math.round(Number((n*1e4).toPrecision(15)))/1e4 || 0) : 0; };
+function coutMoyenApresEntree(stockAvant, coutAvant, qteEntree, valeurEntree){
+  const s = Number(stockAvant)||0, q = Number(qteEntree)||0;
+  if(!(q > EPS)) return arrCout(coutAvant||0);
+  if(s <= EPS) return arrCout(valeurEntree / q);
+  return arrCout((s*(Number(coutAvant)||0) + valeurEntree) / (s + q));
+}
 function bougerStock(b, K, produitId, deltaDoc, nomLigne, errKey){
   if(!produitId || !deltaDoc) return null;
   const p = PRODUITS.find(x=>x.id===produitId);
@@ -1371,6 +1382,16 @@ function planModifLigne(K, doc, i, newQte, newPU){
   const b = brouillon();
   const eStock = bougerStock(b, K, l.produitId, newQte - l.qte, l.nom);
   if(eStock) return eStock;
+  // D3 / P2-008 : corriger un achat (quantité ou prix) corrige le coût moyen de la différence de valeur.
+  if(K.majPrixProduit && l.produitId){
+    const p = PRODUITS.find(x=>x.id===l.produitId);
+    if(p){
+      const pc = b.get('produits', p), qApres = pc.stock || 0, qAvant = qApres - (newQte - l.qte);
+      const valeur = Math.max(0, qAvant)*(p.prixAchat||0) + delta;
+      if(qApres > EPS && valeur >= 0) pc.prixAchat = arrCout(valeur / qApres);
+      else if(qApres > EPS) pc.prixAchat = arrCout(newPU);
+    }
+  }
   const d = b.get(K.store, doc), dl = d.items[i];
   if(ret > 0 && changePrix){
     d.items.splice(i, 1, Object.assign({}, dl, {qte:ret}),
@@ -1388,7 +1409,8 @@ function planAjoutLigne(K, doc, ligne){
   if(eStock) return eStock;
   if(K.majPrixProduit && ligne.produitId){
     const p = PRODUITS.find(x=>x.id===ligne.produitId);
-    if(p) b.get('produits', p).prixAchat = ligne[K.prix];
+    if(p){ const pc = b.get('produits', p);   // bougerStock a déjà ajouté la quantité : stock d'avant = stock − qte
+      pc.prixAchat = coutMoyenApresEntree((pc.stock||0) - ligne.qte, p.prixAchat, ligne.qte, ligne.qte*ligne[K.prix]); }
   }
   const montant = ligne.qte * ligne[K.prix];
   const d = b.get(K.store, doc);
@@ -3510,20 +3532,20 @@ async function validerAchat(){
       achat.numero = num.numero;
 
       // Aggregate deltas per product: a purchase order can hold two lines for
-      // the same product at different prices — each must add its own qty
-      // against the SAME base stock value, and "last line wins" for prixAchat
-      // matches the original sequential-loop behavior exactly.
+      // the same product at different prices — each adds its own qty and value
+      // against the SAME base stock value.
       const deltaParProduit = {};
       for(const l of panierAchat){
-        if(!deltaParProduit[l.produitId]) deltaParProduit[l.produitId] = {qte:0, prixAchat:l.prixAchat};
+        if(!deltaParProduit[l.produitId]) deltaParProduit[l.produitId] = {qte:0, valeur:0};
         deltaParProduit[l.produitId].qte += l.qte;
-        deltaParProduit[l.produitId].prixAchat = l.prixAchat;
+        deltaParProduit[l.produitId].valeur += l.qte * l.prixAchat;
       }
+      // D3 : coût moyen pondéré (avant : le prix de la dernière ligne écrasait le coût).
       const produitsAMaj = Object.keys(deltaParProduit).map(pid=>{
         const p = PRODUITS.find(x=>x.id===pid);
         if(!p) return null;
         const d = deltaParProduit[pid];
-        return Object.assign({}, p, {stock:(p.stock||0)+d.qte, prixAchat:d.prixAchat});
+        return Object.assign({}, p, {stock:(p.stock||0)+d.qte, prixAchat:coutMoyenApresEntree(p.stock||0, p.prixAchat, d.qte, d.valeur)});
       }).filter(Boolean);
 
       const reste = total - montantPaye;

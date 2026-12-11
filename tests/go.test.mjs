@@ -282,6 +282,35 @@ await test('D1-c', 'clean data: no backup download, flag set; previous build sti
   }
 });
 
+/* ---------------- D3 weighted average cost ---------------- */
+await test('D3-a', 'buying 10 @ 10 then 10 @ 20 gives a cost of 15; profit and stock value use it', async () => {
+  const r = await boot(repo); const { w, d } = r;
+  const P = await newProduit(w, d, { nom: 'Sucre', pa: 10, pv: 30, stock: 0 });
+  const F = await newFournisseur(w, d, 'F'); const C = await newClient(w, d, 'C');
+  G(w, "switchView('achats'); switchAchatsTab('nouvel')");
+  await acheter(w, d, F, [{ p: P, q: 10, pu: 10 }], 100);
+  await acheter(w, d, F, [{ p: P, q: 10, pu: 20 }], 200);
+  assert(G(w, 'PRODUITS[0].prixAchat') === 15, 'cost ' + G(w, 'PRODUITS[0].prixAchat'));
+  G(w, "switchView('vente')");
+  const v = await vendre(w, d, C, [{ p: P, q: 10, pu: 30 }], 'comptant', 300); await tick(150); G(w, "closeModal('modalRecu')");
+  assert(v.items[0].prixAchat === 15, 'sale line cost ' + v.items[0].prixAchat);
+  assert(G(w, 'PRODUITS[0].prixAchat') === 15, 'a sale changed the cost');
+  r.close();
+});
+await test('D3-b', 'two lines of one product in one purchase average together; editing a purchase price adjusts the cost (P2-008)', async () => {
+  const r = await boot(repo); const { w, d } = r;
+  const P = await newProduit(w, d, { nom: 'Huile', pa: 0, pv: 50, stock: 0 });
+  const F = await newFournisseur(w, d, 'F');
+  G(w, "switchView('achats'); switchAchatsTab('nouvel')");
+  const a = await acheter(w, d, F, [{ p: P, q: 10, pu: 12 }, { p: P, q: 10, pu: 18 }], 300);
+  assert(G(w, 'PRODUITS[0].prixAchat') === 15, 'mixed lines cost ' + G(w, 'PRODUITS[0].prixAchat'));
+  G(w, `openAchatDetail('${a.id}')`); G(w, 'toggleEditLigneAchat(1)');
+  set(d, 'adEditQte_1', 10); set(d, 'adEditPU_1', 28);
+  await G(w, 'enregistrerModifLigneAchat(1)'); await tick(30);
+  assert(G(w, 'PRODUITS[0].prixAchat') === 20, 'edited cost ' + G(w, 'PRODUITS[0].prixAchat'));
+  r.close();
+});
+
 for (const r of results) console.log(r.join(' | '));
 const failed = results.filter((r) => r[2] !== 'PASS').length;
 console.log(`${results.length - failed}/${results.length} passed`);
